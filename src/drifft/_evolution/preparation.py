@@ -15,6 +15,7 @@ preparation/reconstruction in `_demography/actions.py`, including its offsets.
 Generic backends use a one-generation [`Transition`][drifft.Transition] action.
 Jacobi uses a reduced representation: its encoding already includes one selected
 transition, so an epoch of $g>0$ generations requires only $g-1$ reduced powers.
+Banded uses the same exponent because decoding applies its final transition.
 Earlier source events enter the encoded state, while the final source event is
 an output offset. Zero- and one-generation cases therefore need separate
 preparations, not an artificial extra power. `problem.py` carries this contract;
@@ -50,11 +51,7 @@ def validate_domain(backend, distribution, frequency_map):
         distribution = backend._validate_parameters(distribution, frequency_map)
     if isinstance(backend, Banded):
         probabilities = Transition(backend, frequency_map).probabilities
-        distribution = eqx.error_if(
-            distribution,
-            ~backend._is_local(probabilities),
-            "frequency map exceeds the Banded local probability domain",
-        )
+        distribution = backend._check_local(distribution, probabilities)
     return distribution
 
 

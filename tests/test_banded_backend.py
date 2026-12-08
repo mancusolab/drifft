@@ -42,10 +42,16 @@ def test_reduced_epoch_and_affine_sources(segregating):
     values = jnp.cos(jnp.arange(n))
     source = jnp.zeros(n).at[0].set(0.01)
     np.testing.assert_allclose(
-        transition.expect(values, segregating=segregating), matrix @ values, atol=2e-13
+        transition.expect(values, segregating=segregating),
+        matrix @ values,
+        atol=2e-13,
+        rtol=0,
     )
     np.testing.assert_allclose(
-        transition.advance(mass, segregating=segregating), mass @ matrix, atol=2e-13
+        transition.advance(mass, segregating=segregating),
+        mass @ matrix,
+        atol=2e-13,
+        rtol=0,
     )
     assert backend.representatives.size < 33
     for steps in (0, 1, 8):
@@ -61,7 +67,9 @@ def test_reduced_epoch_and_affine_sources(segregating):
                 segregating=segregating,
                 source_mass=source,
             )
-            np.testing.assert_allclose(actual.distribution, expected, atol=5e-12)
+            np.testing.assert_allclose(
+                actual.distribution, expected, atol=5e-12, rtol=0
+            )
 
 
 @pytest.mark.parametrize(
@@ -124,9 +132,9 @@ def test_history_boundary_and_source_duality():
     target = target @ binom.pmf(np.arange(1, 10), 10, q[:, None])
     target[0] += 10 * 0.002
     backward = model.expect(values, segregating=True, singleton_mutation_rate=0.002)
-    np.testing.assert_allclose(final, target, atol=2e-10)
+    np.testing.assert_allclose(final, target, atol=2e-10, rtol=0)
     np.testing.assert_allclose(
-        final @ values, mass @ backward.values + backward.offset, atol=2e-10
+        final @ values, mass @ backward.values + backward.offset, atol=2e-10, rtol=0
     )
 
 
@@ -138,15 +146,19 @@ def test_nonlocal_probabilities_and_unsupported_holds():
     # Local explicit rows have the same representation as a bound map.
     local = drifft.Transition(backend, probabilities=transition.probabilities)
     np.testing.assert_allclose(
-        local.expect(values), transition.expect(values), atol=2e-13
+        local.expect(values), transition.expect(values), atol=2e-13, rtol=0
     )
     # Change only a nonrepresentative entry, preserving every sampled row.
     i = int(np.setdiff1d(np.arange(25), np.asarray(backend.representatives))[0])
     q = transition.probabilities.at[i].set(1.0)
     matrix = binom.pmf(np.arange(25), 24, np.asarray(q)[:, None])
     explicit = drifft.Transition(backend, probabilities=q)
-    np.testing.assert_allclose(explicit.expect(values), matrix @ values, atol=2e-10)
-    np.testing.assert_allclose(explicit.advance(values), matrix.T @ values, atol=2e-10)
+    np.testing.assert_allclose(
+        explicit.expect(values), matrix @ values, atol=2e-10, rtol=0
+    )
+    np.testing.assert_allclose(
+        explicit.advance(values), matrix.T @ values, atol=2e-10, rtol=0
+    )
     mapping = drifft.FrequencyMap(lambda _: q)
     with pytest.raises(eqx.EquinoxRuntimeError):
         drifft.Transition(backend, mapping).advance(values).block_until_ready()
@@ -181,7 +193,10 @@ def test_prepared_problem_reuse_across_jit_boundary():
         seed = jnp.eye(17)[index]
         result = problem.result(method.solve(problem, problem.encode(seed)))
         np.testing.assert_allclose(
-            result.distribution, np.linalg.matrix_power(matrix, 4)[index], atol=1e-12
+            result.distribution,
+            np.linalg.matrix_power(matrix, 4)[index],
+            atol=1e-12,
+            rtol=0,
         )
 
 
@@ -216,6 +231,7 @@ def test_overlapping_corners_and_endpoint_derivatives():
         derivative,
         [2 * (values[1] - values[0]), 0, 2 * (values[1] - values[2])],
         atol=1e-13,
+        rtol=0,
     )
 
 
@@ -266,4 +282,26 @@ def test_history_selection_and_mutation_derivatives_across_size_change():
     gradient = jax.jit(jax.grad(objectives), static_argnums=1)
     for direction in ("forward", "backward"):
         actual = gradient(theta, direction)
-        np.testing.assert_allclose(actual, expected, atol=1e-9)
+        np.testing.assert_allclose(actual, expected, atol=1e-9, rtol=0)
+
+
+def test_rectangular_queries_reuse_fft_geometry(monkeypatch):
+    """Repeated direct calls reuse the FFT plan and keep query probabilities dynamic."""
+    from drifft._backend import banded
+
+    backend = drifft.Banded(11)
+    constructor = drifft.FFT
+    plans = []
+
+    def record_plan(pop_size):
+        plans.append(pop_size)
+        return constructor(pop_size)
+
+    monkeypatch.setattr(banded, "FFT", record_plan)
+    values = jnp.arange(23, dtype=jnp.float64)
+    for probabilities in ([0.25, 0.5, 0.75], [0.1, 0.3, 0.6]):
+        output = backend.expect(probabilities, values)
+        np.testing.assert_allclose(
+            output, 22 * np.asarray(probabilities), rtol=0, atol=1e-12
+        )
+    assert len(plans) <= 1

@@ -30,38 +30,33 @@ class Hybrid(eqx.Module):
     incoming: jax.Array
     incoming_width: int = eqx.field(static=True)
 
+    def _expect_core(self, values):
+        """Gather destination values in the stored column window of each row."""
+        cols = self.starts[:, None] + jnp.arange(self.core_band.shape[1])
+        return jnp.sum(self.core_band * values[cols], axis=1)
+
+    def _advance_core(self, mass):
+        """Accumulate each destination's mass from its incident band entries."""
+        size, width = self.core_band.shape
+        if width == 0:
+            return jnp.zeros_like(mass)
+        if self.incoming_width > 2 * width:
+            # Widely separated source rows make a gather per destination costly.
+            cols = self.starts[:, None] + jnp.arange(width)
+            return jnp.zeros_like(mass).at[cols].add(self.core_band * mass[:, None])
+
+        rows = self.incoming[:, None] + jnp.arange(self.incoming_width)
+        safe_rows = jnp.minimum(rows, size - 1)
+        slots = jnp.arange(size)[:, None] - self.starts[safe_rows]
+        valid = (rows < size) & (slots >= 0) & (slots < width)
+        weights = self.core_band[safe_rows, jnp.clip(slots, 0, width - 1)]
+        return jnp.sum(jnp.where(valid, weights * mass[safe_rows], 0), axis=1)
+
     def _apply(self, vector, transpose):
         corner = self.lower_corner.shape[0]
-        size, width = self.core_band.shape
-        upper = corner + size
+        upper = corner + self.core_band.shape[0]
         core = vector[corner:upper]
-        indices = jnp.arange(size)
-        if size and width:
-            if transpose and self.incoming_width <= 2 * width:
-                # Each output collects contributions from a short source interval.
-                # Clamp row/slot indices only for the gather; mask invalid lanes.
-                rows = self.incoming[:, None] + jnp.arange(self.incoming_width)
-                safe_rows = jnp.clip(rows, 0, size - 1)
-                slots = indices[:, None] - self.starts[safe_rows]
-                valid = (rows < size) & (slots >= 0) & (slots < width)
-                weights = self.core_band[safe_rows, jnp.clip(slots, 0, width - 1)]
-                core_out = jnp.sum(jnp.where(valid, weights * core[safe_rows], 0), 1)
-            else:
-                cols = self.starts[:, None] + jnp.arange(width)
-                if transpose:
-                    # Widely separated rows can hit one destination. Scatter bounds
-                    # work by the number of stored entries even in that case.
-                    core_out = (
-                        jnp.zeros_like(core)
-                        .at[cols]
-                        .add(self.core_band * core[:, None], mode="drop")
-                    )
-                else:
-                    core_out = jnp.sum(
-                        self.core_band * core[jnp.minimum(cols, size - 1)], 1
-                    )
-        else:
-            core_out = jnp.zeros_like(core)
+        core_out = self._advance_core(core) if transpose else self._expect_core(core)
         left = self.lower_corner.T if transpose else self.lower_corner
         right = self.upper_corner.T if transpose else self.upper_corner
         out = jnp.concatenate(
@@ -120,14 +115,18 @@ class HybridPlan(eqx.Module):
         corner = self.corner
         upper = corner + core
         return Hybrid(
-            aggregate(0, corner, 0, corner),
-            aggregate(upper, corner, upper, corner),
-            aggregate(corner, core, corner + self.starts[:, None], self.band_width),
-            tuple(aggregate(b.row, b.height, b.col, b.width) for b in self.blocks),
-            self.blocks,
-            self.starts,
-            self.incoming,
-            self.incoming_width,
+            lower_corner=aggregate(0, corner, 0, corner),
+            upper_corner=aggregate(upper, corner, upper, corner),
+            core_band=aggregate(
+                corner, core, corner + self.starts[:, None], self.band_width
+            ),
+            interfaces=tuple(
+                aggregate(b.row, b.height, b.col, b.width) for b in self.blocks
+            ),
+            blocks=self.blocks,
+            starts=self.starts,
+            incoming=self.incoming,
+            incoming_width=self.incoming_width,
         )
 
 
@@ -167,13 +166,13 @@ def plan_hybrid(
         incoming_stop[cols] = i + 1
     incoming_width = int((incoming_stop - incoming).max(initial=0))
     return HybridPlan(
-        jnp.asarray(membership, dtype=jnp.int32),
-        jnp.asarray(begin, dtype=jnp.int32),
-        jnp.asarray(end, dtype=jnp.int32),
-        jnp.asarray(starts, dtype=jnp.int32),
-        jnp.asarray(incoming),
-        incoming_width,
-        width,
-        corner,
-        tuple(blocks),
+        membership=jnp.asarray(membership, dtype=jnp.int32),
+        begin=jnp.asarray(begin, dtype=jnp.int32),
+        end=jnp.asarray(end, dtype=jnp.int32),
+        starts=jnp.asarray(starts, dtype=jnp.int32),
+        incoming=jnp.asarray(incoming),
+        incoming_width=incoming_width,
+        band_width=width,
+        corner=corner,
+        blocks=tuple(blocks),
     )

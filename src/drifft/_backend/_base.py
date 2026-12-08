@@ -33,7 +33,7 @@ class AbstractTransitionBackend(eqx.Module):
 
     @property
     def error_report(self) -> BackendErrorReport | None:
-        """Preparation error accounting, or None for an unreported custom backend.
+        """Preparation error accounting, or None when the backend has no error report.
 
         Backends with an accuracy target expose the requested `atol` in maximum row L1 norm.
         A report distinguishes established analytic bounds from allocations and

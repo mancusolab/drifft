@@ -11,8 +11,9 @@ import numpy as np
 from scipy.stats import binom
 
 from ._base import AbstractTransitionBackend
+from ._binomial import _binomial_weights
 from ._hybrid import HybridPlan, plan_hybrid
-from .fft import FFT, _binomial_weights
+from .fft import FFT
 
 
 def _groups(copies, corner, resolution):
@@ -83,10 +84,12 @@ def _log_binomial_coefficients(copies):
     return np.r_[left, left[-2::-1]]
 
 
-def _fallback(pop_size):
-    """Build arbitrary-query geometry only when tracing a fallback operation."""
+@jax.jit(static_argnums=0)
+def _fft_expect(pop_size, probabilities, values):
+    """Prepare the rectangular or nonlocal FFT fallback once per compiled signature."""
     with jax.ensure_compile_time_eval():
-        return FFT(pop_size)
+        backend = FFT(pop_size)
+    return backend.expect(probabilities, values)
 
 
 @final
@@ -180,15 +183,14 @@ class Banded(AbstractTransitionBackend):
             & jnp.all(~same_group | (delta <= 2 / self._gene_copies))
         )
 
-    def _validate_probabilities(self, probabilities):
-        """Check representative support and within-group locality for a square grid."""
-        probabilities = jnp.asarray(probabilities, dtype=jnp.float64)
+    def _check_local(self, value, probabilities):
+        """Attach the square-grid domain check to a value used by the caller."""
         if probabilities.shape != self.membership.shape:
             raise ValueError(
                 "Banded grouped evolution requires the full square source grid"
             )
         return eqx.error_if(
-            probabilities,
+            value,
             ~self._is_local(probabilities),
             "Banded map outside prepared local probability domain; use FFT",
         )
@@ -203,7 +205,7 @@ class Banded(AbstractTransitionBackend):
         copies = self._gene_copies
 
         def sampled(indices, logc, q):
-            """Reuse the FFT backend's endpoint-safe binomial weight derivative."""
+            """Evaluate one fixed count window at its representative probability."""
             return _binomial_weights(copies, indices, logc, q[None])[0]
 
         rows = jax.vmap(sampled)(
@@ -213,7 +215,8 @@ class Banded(AbstractTransitionBackend):
 
     def _sample_rows(self, probabilities):
         """Return retained representative rows padded with zeros to a static width."""
-        return self._rows(self._validate_probabilities(probabilities))
+        probabilities = jnp.asarray(probabilities, dtype=jnp.float64)
+        return self._rows(self._check_local(probabilities, probabilities))
 
     def _encode(self, mass):
         """Sum full count-space mass into the fixed source groups."""
@@ -260,9 +263,9 @@ class Banded(AbstractTransitionBackend):
                 "expect requires a probability vector and 2 * pop_size + 1 destination values"
             )
         if probabilities.shape != self.membership.shape:
-            return _fallback(self.pop_size).expect(probabilities, values)
+            return _fft_expect(self.pop_size, probabilities, values)
         return jax.lax.cond(
             self._is_local(probabilities),
             lambda: self._row_expect(self._rows(probabilities), values),
-            lambda: _fallback(self.pop_size).expect(probabilities, values),
+            lambda: _fft_expect(self.pop_size, probabilities, values),
         )

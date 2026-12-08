@@ -46,11 +46,11 @@ def test_hybrid_matches_independent_aggregation(lengths, corner, windows):
     batch = jnp.stack((vector, -vector))
     model = eqx.filter_jit(plan.assemble)(jnp.asarray(weights))
     np.testing.assert_allclose(
-        jax.vmap(model.expect)(batch), batch @ dense.T, atol=1e-13
+        jax.vmap(model.expect)(batch), batch @ dense.T, atol=1e-13, rtol=0
     )
     np.testing.assert_allclose(
-        jax.vmap(model.advance)(batch), batch @ dense, atol=1e-13
+        jax.vmap(model.advance)(batch), batch @ dense, atol=1e-13, rtol=0
     )
     derivative = jax.grad(lambda w: jnp.sum(plan.assemble(w).advance(vector)))(weights)
     mask = np.arange(weights.shape[1]) <= (end - begin)[:, None]
-    np.testing.assert_allclose(derivative, np.asarray(vector)[:, None] * mask)
+    np.testing.assert_array_equal(derivative, np.asarray(vector)[:, None] * mask)

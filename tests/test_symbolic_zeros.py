@@ -8,12 +8,12 @@ import numpy as np
 import pytest
 from jax.experimental import hijax
 
+from drifft._backend._binomial import _BinomialWeights
 from drifft._backend._spectral import (
     _BernsteinSampling,
     _CosineEvaluation,
     _CosineTranspose,
 )
-from drifft._backend.fft import _BinomialWeights
 from drifft._polynomial import _GegenbauerMoments
 
 jax.config.update("jax_enable_x64", True)

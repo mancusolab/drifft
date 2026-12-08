@@ -281,7 +281,11 @@ def main():
     parser.add_argument("mode", choices=("storage", "compare", "sweep"))
     parser.add_argument("--sizes", type=int, nargs="+")
     parser.add_argument("--generations", type=int, nargs="+")
-    parser.add_argument("--corner", type=int, default=128)
+    parser.add_argument(
+        "--corner",
+        type=int,
+        help="singleton counts per end (default 128, capped at size/8 for the default sweep)",
+    )
     parser.add_argument("--resolution", type=float, default=0.5)
     parser.add_argument(
         "--refine",
@@ -305,14 +309,21 @@ def main():
         parser.error(
             "sizes must be positive even gene-copy counts, generations and repeats positive"
         )
+    if args.corner is not None and args.corner < 1:
+        parser.error("--corner must be positive")
+    if any(not np.isfinite(r) or r <= 0 for r in [args.resolution, *args.refine]):
+        parser.error("resolutions must be finite and positive")
+    if not 0 < args.tail < 1:
+        parser.error("--tail must be between zero and one")
+    if not 0 <= args.selection <= 1:
+        parser.error("--selection must be a finite heterozygote disadvantage in [0, 1]")
+    if not np.isfinite(args.error_target) or args.error_target < 0:
+        parser.error("--error-target must be finite and nonnegative")
     if args.mode == "sweep" and max(sizes) > 512:
         parser.error("dense accuracy sweeps are limited to 512 gene copies")
     jax.config.update("jax_enable_x64", True)
     jax.config.update("jax_enable_compilation_cache", False)
     jnp.zeros(()).block_until_ready()
-    settings = dict(
-        corner_size=args.corner, resolution=args.resolution, tail_tol=args.tail
-    )
     report = {
         "command": sys.argv[1:],
         "device": str(jax.devices()[0]),
@@ -329,14 +340,21 @@ def main():
         "runs": [],
     }
     for size in sizes:
+        corner = args.corner
+        if corner is None:
+            corner = min(128, max(1, size // 8)) if args.mode == "sweep" else 128
+        settings = dict(
+            corner_size=min(corner, size // 2),
+            resolution=args.resolution,
+            tail_tol=args.tail,
+        )
         if args.mode == "sweep":
-            base = settings | {"corner_size": min(args.corner, max(1, size // 8))}
             configs = [
-                base,
-                base | {"corner_size": min(size // 2, 2 * base["corner_size"])},
-                base | {"resolution": base["resolution"] / 2},
-                base | {"tail_tol": base["tail_tol"] / 1000},
-                base | {"resolution": float(1 / np.sqrt(size))},
+                settings,
+                settings | {"corner_size": min(size // 2, 2 * settings["corner_size"])},
+                settings | {"resolution": settings["resolution"] / 2},
+                settings | {"tail_tol": settings["tail_tol"] / 1000},
+                settings | {"resolution": float(1 / np.sqrt(size))},
             ]
             report["runs"].append(
                 {

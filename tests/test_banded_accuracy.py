@@ -20,8 +20,10 @@ def test_neutral_group_moments_and_refinement():
     exact = jax.vmap(
         drifft.Transition(drifft.Dense(copies // 2), drifft.Neutral()).expect
     )(statistic)
-    np.testing.assert_allclose(exact[0], frequency, atol=5e-14)
-    np.testing.assert_allclose(exact[1], statistic[1] * (1 - 1 / copies), atol=5e-14)
+    np.testing.assert_allclose(exact[0], frequency, atol=5e-14, rtol=0)
+    np.testing.assert_allclose(
+        exact[1], statistic[1] * (1 - 1 / copies), atol=5e-14, rtol=0
+    )
 
     def compare(corner, resolution):
         backend = drifft.Banded(copies // 2, corner_size=corner, resolution=resolution)
