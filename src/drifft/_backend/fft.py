@@ -1038,9 +1038,14 @@ class _BinomialWeights(BatchablePrimitive):
         # d B[n,j]/dp = n*(B[n-1,j-1] - B[n-1,j]). Reusing this
         # rule recursively also gives finite, matched higher derivatives.
         # size is static, so math.log supplies a trace-time constant.
-        left_logchoose = logchoose + jnp.log(jnp.maximum(counts, 1)) - math.log(size)
+        # Integer count windows may use int32 indices. Convert before log so
+        # the derivative weights retain the precision of the primal weights.
+        degree_counts = counts.astype(logchoose.dtype)
+        left_logchoose = (
+            logchoose + jnp.log(jnp.maximum(degree_counts, 1)) - math.log(size)
+        )
         right_logchoose = (
-            logchoose + jnp.log(jnp.maximum(size - counts, 1)) - math.log(size)
+            logchoose + jnp.log(jnp.maximum(size - degree_counts, 1)) - math.log(size)
         )
         derivative = size * (
             _binomial_weights(size - 1, counts - 1, left_logchoose, probabilities)

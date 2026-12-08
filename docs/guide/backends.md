@@ -15,6 +15,7 @@ distribution.
 | [`FFT`](../api/backends.md#drifft.FFT) | Default for one-generation transitions and Sequential evolution. |
 | [`NUFFT`](../api/backends.md#drifft.NUFFT) | When retained FFT geometry is too large; trades storage for computation. |
 | [`Jacobi`](../api/backends.md#drifft.Jacobi) | For reduced-state evolution with Krylov across long constant-size intervals. |
+| [`Banded`](../api/backends.md#drifft.Banded) | Experimental fixed-group evolution for local frequency maps, with compact reduced Sequential and PolynomialKrylov powers. |
 | [`Dense`](../api/backends.md#drifft.Dense) | As an independent binomial reference for small populations. |
 
 For one generation, pass a backend instance to [`Transition`](../api/transitions.md#drifft.Transition):
@@ -51,8 +52,7 @@ points, use `backend.expect(probabilities, values)` or
 
 !!! warning "Jacobi reduced assembly"
 
-    All backends support arbitrary valid frequency maps for one-generation
-    operations and Sequential evolution. Jacobi uses reduced coordinates for supported maps in Sequential and Krylov.
+    FFT, NUFFT, and Dense support arbitrary valid frequency maps. Jacobi uses reduced coordinates for supported maps in Sequential and Krylov.
     Sequential falls back to ordinary transitions for other map structures. Reduced assembly supports
     a restricted family of selection and mutation maps within configured parameter
     bounds; check the [Jacobi API](../api/backends.md#drifft.Jacobi) before using it.
@@ -104,8 +104,8 @@ backend error. Krylov methods support first-order sensitivities, but their
 input-dependent projections do not provide the matched transpose required by
 `model.expect()`.
 
-RationalKrylov also accepts other backends, but its shifted solves can be
-expensive in population coordinates. Neither Krylov method guarantees a speedup
+RationalKrylov also accepts FFT, NUFFT, and Dense, using shifted solves in
+population coordinates. Banded supports Sequential and PolynomialKrylov. Neither Krylov method guarantees a speedup
 or falls back to Sequential on failure. See the [method API](../api/methods.md)
 for controls and the [Schiffels–Durbin example](../examples/schiffels_durbin.md)
 for a larger Jacobi/RationalKrylov calculation.

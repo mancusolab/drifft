@@ -35,7 +35,7 @@ class AbstractTransitionBackend(eqx.Module):
     def error_report(self) -> BackendErrorReport | None:
         """Preparation error accounting, or None for an unreported custom backend.
 
-        Built-in backends expose the requested `atol` in maximum row L1 norm.
+        Backends with an accuracy target expose the requested `atol` in maximum row L1 norm.
         A report distinguishes established analytic bounds from allocations and
         uncovered contributions. It is not a runtime convergence diagnostic.
         """

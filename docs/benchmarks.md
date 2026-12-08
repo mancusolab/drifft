@@ -76,6 +76,14 @@ The older [CPU report](https://github.com/mancusolab/drifft/blob/main/benchmarks
 record earlier revisions. Interpret those measurements against their recorded
 implementations rather than the current code.
 
+## Fixed-group Banded evolution
+
+`benchmarks/compare_banded.py` compares three layouts of the same condensed
+operator, measures end-to-end Sequential evolution against FFT and Jacobi, and
+sweeps grouping resolution, corner size, and tail tolerance. See
+`benchmarks/BANDED.md` in the checkout for reproduction commands, measured
+results, and links to the individual timing samples.
+
 ## FFT numerical validation
 
 `drifft.FFT` uses separate convolution and interpolation grids in production.

@@ -29,7 +29,7 @@ import jax
 import jax.numpy as jnp
 import lineax as lx
 
-from .._backend import AbstractTransitionBackend, Jacobi
+from .._backend import AbstractTransitionBackend, Banded, Jacobi
 from .._frequency import AbstractFrequencyMap
 from .._operator import Transition
 from .parameterized import _JacobiOperator
@@ -48,6 +48,13 @@ def validate_domain(backend, distribution, frequency_map):
     """Retain runtime domain checks even when no power action is scheduled."""
     if isinstance(backend, Jacobi) and backend._supports_reduced_map(frequency_map):
         distribution = backend._validate_parameters(distribution, frequency_map)
+    if isinstance(backend, Banded):
+        probabilities = Transition(backend, frequency_map).probabilities
+        distribution = eqx.error_if(
+            distribution,
+            ~backend._is_local(probabilities),
+            "frequency map exceeds the Banded local probability domain",
+        )
     return distribution
 
 
@@ -136,4 +143,62 @@ def _prepare_jacobi(
         source,
         augmented,
         defect_scale,
+    )
+
+
+@_prepare_epoch.register(Banded)
+def _prepare_banded(
+    backend, frequency_map, generations, segregating, source, augmented
+):
+    """Group counts once, power H.T, then apply the final representative rows."""
+    rows = backend._sample_rows(Transition(backend, frequency_map).probabilities)
+    groups = backend.representatives.size
+
+    def encode(mass):
+        return backend._encode(jnp.pad(mass, (1, 1)) if segregating else mass)
+
+    def decode(state):
+        mass = backend._decode(rows, state)
+        return mass[1:-1] if segregating else mass
+
+    # A prepared problem can leave the transformation that assembled its rows.
+    # Carry the captured arrays as PyTree leaves for subsequent solves and AD.
+    input_map = eqx.filter_closure_convert(
+        encode, jax.ShapeDtypeStruct(source.shape, source.dtype)
+    )
+    output_map = eqx.filter_closure_convert(
+        decode, jax.ShapeDtypeStruct((groups,), source.dtype)
+    )
+    if generations == 1:
+        identity = lx.IdentityLinearOperator(
+            jax.ShapeDtypeStruct((groups,), source.dtype)
+        )
+        return EpochProblem(
+            identity, input_map, 0, output_map, source, False, jnp.asarray(1.0)
+        )
+
+    hybrid = backend.hybrid_plan.assemble(rows)
+    encoded_source = encode(source) if augmented else None
+
+    def advance(state):
+        mass = hybrid.advance(state[:-1] if augmented else state)
+        if segregating:
+            # Endpoint groups are singletons. Kill hits before the next step,
+            # including when mutation could return endpoint mass to the interior.
+            mass = mass.at[0].set(0).at[-1].set(0)
+        if encoded_source is not None:
+            mass = jnp.concatenate((mass + encoded_source * state[-1], state[-1:]))
+        return mass
+
+    size = groups + int(augmented)
+    operator = lx.FunctionLinearOperator(
+        advance, jax.ShapeDtypeStruct((size,), source.dtype)
+    )
+    scale = (
+        1 + (generations - 1) * jnp.sum(jnp.abs(source))
+        if augmented
+        else jnp.asarray(1.0)
+    )
+    return EpochProblem(
+        operator, input_map, generations - 1, output_map, source, augmented, scale
     )
