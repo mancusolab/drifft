@@ -110,3 +110,61 @@ def test_complete_occupation_status_checks_residual_and_finiteness(monkeypatch):
         eqx.filter_jit(lambda s: solve(s, throw=True))(
             jnp.asarray(0.0)
         ).visits.block_until_ready()
+
+
+def test_stationary_initializers_in_constant_history():
+    """Both ancestral initializers are fixed points of their demographic update."""
+    import drifft as wf
+
+    pop_size = 8
+    geometry = wf.Demography([pop_size, pop_size], [3]).prepare(backend_factory=wf.FFT)
+    mutation = wf.Mutation(forward_rate=0.01, backward_rate=0.03)
+    transition = wf.Transition(geometry[pop_size], mutation)
+    pi = transition.equilibrium_distribution()
+    assert pi.shape == (17,)
+    assert jnp.min(pi) >= -1e-10
+    np.testing.assert_allclose(pi.sum(), 1, atol=1e-10, rtol=0)
+    np.testing.assert_allclose(pi @ (jnp.arange(17) / 16), 0.25, atol=1e-9)
+    result = wf.DemographicTransition(geometry, mutation).advance(pi)
+    np.testing.assert_allclose(result.distribution, pi, atol=1e-10, rtol=0)
+
+    neutral = wf.Neutral()
+    rate = 0.002
+    spectrum = wf.Transition(geometry[pop_size], neutral).equilibrium_spectrum(rate)
+    assert spectrum.shape == (15,)
+    result = wf.DemographicTransition(geometry, neutral).advance(
+        spectrum, segregating=True, singleton_mutation_rate=rate
+    )
+    np.testing.assert_allclose(result.distribution, spectrum, atol=1e-10, rtol=0)
+
+
+@pytest.mark.parametrize(
+    "sizes,durations", [([8], []), ([8, 4], [1]), ([8, 8], [1]), ([8, 4], [3])]
+)
+def test_demographic_initializers_match_ancestral_transition(sizes, durations):
+    """Initialization depends only on the ancestral process, including with no hold."""
+    import drifft as wf
+
+    geometry = wf.Demography(sizes, durations).prepare(backend_factory=wf.Dense)
+    process = wf.Mutation(forward_rate=0.03, backward_rate=0.02)
+    model = wf.DemographicTransition(geometry, process)
+    ancestral = wf.Transition(wf.Dense(8), process)
+    pi = model.equilibrium_distribution()
+    np.testing.assert_allclose(pi, ancestral.equilibrium_distribution(), atol=1e-12)
+    spectrum = model.equilibrium_spectrum(0.003)
+    np.testing.assert_allclose(
+        spectrum, ancestral.equilibrium_spectrum(0.003), atol=1e-12
+    )
+    assert model.advance(pi).distribution.shape == (2 * sizes[-1] + 1,)
+    assert model.advance(spectrum, segregating=True).distribution.shape == (
+        2 * sizes[-1] - 1,
+    )
+
+
+def test_equilibrium_spectrum_rejects_overflow():
+    """A finite input rate can still overflow the returned count spectrum."""
+    import drifft as wf
+
+    transition = wf.Transition(wf.Dense(4), wf.Neutral())
+    with pytest.raises(eqx.EquinoxRuntimeError, match="Nonfinite equilibrium spectrum"):
+        transition.equilibrium_spectrum(np.finfo(np.float64).max).block_until_ready()

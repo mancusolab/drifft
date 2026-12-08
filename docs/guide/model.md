@@ -122,7 +122,12 @@ $$
 For successive intervals $P_{\mathrm{epoch},0},\ldots,P_{\mathrm{epoch},K-1}$, the full expectation operator is
 $P_{\mathrm{epoch},0}\cdots P_{\mathrm{epoch},K-1}$, and propagation applies its transpose. In code, `.advance()`
 processes intervals chronologically; `.expect()` applies them in reverse order.
-No initial equilibrium or extra resampling operation is implicit.
+To initialize at the oldest size under the bound frequency map, call
+[`equilibrium_distribution()`](../api/demography.md#drifft.DemographicTransition.equilibrium_distribution)
+for a full-grid probability vector or
+[`equilibrium_spectrum(mu)`](../api/demography.md#drifft.DemographicTransition.equilibrium_spectrum)
+for an interior spectrum. Pass the full distribution to `advance(initial)` or
+the spectrum to `advance(initial, segregating=True)` to begin the first interval.
 
 Singleton input makes forward evolution affine. For one step,
 $v_{t+1}=P^Tv_t+b$, where $b$ is the new mass added after reproduction.
@@ -162,6 +167,25 @@ when the series converges. Here $e_1$ puts unit mass on allele count one,
 which is array index zero after removing the endpoints. The $t=0$ term includes
 the initial generation. `expected_visits()` solves this system.
 See [expected visits](../api/transitions.md#drifft.Transition.expected_visits) for convergence diagnostics and limitations.
+
+## Equilibrium at a fixed population size
+
+With constant singleton input at per-copy rate $\mu$, each generation adds
+$2N\mu e_1$ to the interior grid. The equilibrium spectrum is therefore
+$x=2N\mu u$, where $u$ is the occupation vector above. Its sum gives the
+expected segregating mass. See [equilibrium spectrum](../api/transitions.md#drifft.Transition.equilibrium_spectrum).
+
+For a full count distribution with recurrent mutation, assume a unique
+stationary law $\pi$. Write $r$ for the uniform probability vector on the
+$2N+1$ counts. The solver applies the matrix-free system
+
+$$
+(I-P^T+r\mathbf{1}^T)\pi=r.
+$$
+
+Since $P$ preserves mass, summing the equations gives $\mathbf{1}^T\pi=1$.
+Substitution then gives $P^T\pi=\pi$. See
+[equilibrium distribution](../api/transitions.md#drifft.Transition.equilibrium_distribution).
 
 Continue with [computational tasks and approximations](../methods/overview.md)
 for how `drifft` evaluates these quantities at larger population sizes.

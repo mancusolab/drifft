@@ -57,7 +57,9 @@ last step remain singletons in the output. The
 [bottleneck example](bottleneck.md#when-the-size-changes) explains boundary timing.
 
 The initial state is zero, so all output comes from mutations introduced during
-these 40 generations; no ancestral equilibrium is assumed. Endpoint hits are
+these 40 generations. To include standing variation at the oldest size, set
+`initial = model.equilibrium_spectrum(singleton_mutation_rate=mutation_rate)`
+before calling `advance`. Endpoint hits are
 discarded permanently. Use a full-state distribution and a [`Mutation`](../api/frequency_maps.md#drifft.Mutation) frequency
 map instead when modeling recurrent mutation and endpoint re-entry.
 

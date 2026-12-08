@@ -11,6 +11,18 @@ import jax
 from .._backend import AbstractTransitionBackend
 
 
+def _hold_backend(
+    factory: Callable[[int], AbstractTransitionBackend], size: int
+) -> AbstractTransitionBackend:
+    """Build a square backend and check the factory preserved its diploid size."""
+    backend = factory(size)
+    if not isinstance(backend, AbstractTransitionBackend):
+        raise TypeError("backend_factory must return an AbstractTransitionBackend")
+    if backend.pop_size != size:
+        raise ValueError("backend_factory must preserve the requested diploid size")
+    return backend
+
+
 def _integer_schedule(values: Iterable[int] | jax.Array) -> tuple[int, ...]:
     """Copy concrete integer schedule entries to immutable host metadata."""
     result = []
@@ -139,12 +151,17 @@ class DemographicGeometry(eqx.Module):
     size used by a constant-size hold (an interval longer than one generation).
     Iteration and `len(geometry)` expose only these hold sizes, excluding
     boundary-only sizes. An identity history prepares no backends. Use
-    `geometry.demography` for the full chronological schedule.
+    `geometry.demography` for the full chronological schedule. Equilibrium calls
+    reuse the ancestral hold backend or a boundary backend from the same factory.
+    When neither is available, they invoke the hold factory at the oldest size.
     """
 
     demography: Demography
     _backends: dict[int, AbstractTransitionBackend]
     _boundary_backends: dict[int, AbstractTransitionBackend]
+    _ancestral_factory: Callable[[int], AbstractTransitionBackend] | None = eqx.field(
+        static=True
+    )
 
     def __init__(
         self,
@@ -172,20 +189,14 @@ class DemographicGeometry(eqx.Module):
             if duration > 1
         )
         boundary_sizes = dict.fromkeys(demography.pop_sizes[1:])
-        self._backends = {size: backend_factory(size) for size in hold_sizes}
-        for size, geometry in self._backends.items():
-            if not isinstance(geometry, AbstractTransitionBackend):
-                raise TypeError(
-                    "backend_factory must return an AbstractTransitionBackend"
-                )
-            if geometry.pop_size != size:
-                raise ValueError(
-                    "backend_factory must preserve the requested diploid size"
-                )
-        if (
+        self._backends = {
+            size: _hold_backend(backend_factory, size) for size in hold_sizes
+        }
+        shared_factory = (
             boundary_backend_factory is None
             or boundary_backend_factory is backend_factory
-        ):
+        )
+        if shared_factory:
             self._boundary_backends = {
                 size: self._backends[size]
                 if size in self._backends
@@ -196,6 +207,24 @@ class DemographicGeometry(eqx.Module):
             self._boundary_backends = {
                 size: boundary_backend_factory(size) for size in boundary_sizes
             }
+
+        # A history can start without a hold. Defer building geometry in that
+        # case until an equilibrium is requested, reusing a compatible boundary.
+        initial = demography.initial_pop_size
+        prepared = initial in self._backends or (
+            shared_factory and initial in self._boundary_backends
+        )
+        self._ancestral_factory = None if prepared else backend_factory
+
+    def _ancestral_backend(self) -> AbstractTransitionBackend:
+        """Reuse compatible geometry or prepare the missing ancestral hold backend."""
+        size = self.demography.initial_pop_size
+        if self._ancestral_factory is None:
+            if size in self._backends:
+                return self._backends[size]
+            return self._boundary_backends[size]
+        with jax.ensure_compile_time_eval():
+            return _hold_backend(self._ancestral_factory, size)
 
     def __getitem__(self, pop_size: int) -> AbstractTransitionBackend:
         """Return the prepared epoch backend for a concrete diploid population size.

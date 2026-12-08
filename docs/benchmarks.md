@@ -104,7 +104,8 @@ in a separate checkout.
 ## Schiffels–Durbin likelihood calculation
 
 These recorded measurements accompany the [sample-likelihood example](examples/schiffels_durbin.md).
-They describe the recorded run and have not been remeasured against the current code.
+The benchmark initialized the derived allele as absent. The example now starts
+at ancestral equilibrium, so the timings below exclude the equilibrium solve.
 
 For the default history, all 53 interval checks passed with 128 Krylov vectors.
 Total probability mass differed from one by $4.3\times10^{-12}$, and every

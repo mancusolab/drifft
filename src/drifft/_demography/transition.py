@@ -5,7 +5,7 @@ are supplied by actions.py and autodiff.py respectively.
 """
 
 # pattern: Functional Core
-from typing import final
+from typing import Literal, final
 
 import equinox as eqx
 import jax
@@ -13,6 +13,7 @@ import jax.numpy as jnp
 
 from .._evolution.methods import AbstractEpochMethod, Sequential
 from .._frequency import AbstractFrequencyMap
+from .._operator import Transition
 from .actions import DemographicExpectation, DemographicResult
 from .autodiff import _demographic_advance, _demographic_expect
 from .geometry import DemographicGeometry, Demography
@@ -125,6 +126,83 @@ class DemographicTransition(eqx.Module):
     def demography(self) -> Demography:
         """The population schedule associated with the prepared geometry."""
         return self.geometry.demography
+
+    def equilibrium_distribution(
+        self,
+        *,
+        solver: Literal["gmres", "bicgstab"] = "gmres",
+        rtol: float = 1e-10,
+        atol: float = 1e-12,
+        max_steps: int = 2000,
+        restart: int = 100,
+    ) -> jax.Array:
+        r"""Compute the stationary law at the oldest population size.
+
+        Use the bound frequency map at fixed diploid size $N_0$ before the
+        first interval. The history's epoch method applies only during evolution.
+
+        **Arguments:**
+
+        - `solver`, `rtol`, `atol`, `max_steps`, `restart`: Controls for the
+          [ancestral solve][drifft.Transition.equilibrium_distribution].
+
+        **Returns:**
+
+        A float64 probability vector over counts zero through $2N_0$, suitable
+        for `advance(initial)`. The bound process must have a unique stationary law.
+
+        **Raises:**
+
+        Invalid solver controls raise `ValueError`. Solver failure or an invalid
+        stationary vector raises at runtime.
+        """
+        ancestral = Transition(self.geometry._ancestral_backend(), self.frequency_map)
+        return ancestral.equilibrium_distribution(
+            solver=solver, rtol=rtol, atol=atol, max_steps=max_steps, restart=restart
+        )
+
+    def equilibrium_spectrum(
+        self,
+        singleton_mutation_rate: float | jax.Array,
+        *,
+        solver: Literal["gmres", "bicgstab"] = "gmres",
+        rtol: float = 1e-9,
+        atol: float = 1e-11,
+        max_steps: int = 2000,
+        restart: int = 50,
+    ) -> jax.Array:
+        r"""Compute the ancestral infinite-sites spectrum under constant singleton input.
+
+        Use the bound frequency map at fixed diploid size $N_0$ before the
+        first interval. The history's epoch method applies only during evolution.
+
+        **Arguments:**
+
+        - `singleton_mutation_rate`: Finite, nonnegative scalar input per gene copy
+          per generation at the oldest size.
+        - `solver`, `rtol`, `atol`, `max_steps`, `restart`: Controls for the
+          [ancestral solve][drifft.Transition.equilibrium_spectrum].
+
+        **Returns:**
+
+        A float64 vector of expected mass at counts one through $2N_0-1$ for
+        `advance(initial, segregating=True)`. Supply `singleton_mutation_rate`
+        to `advance` to continue mutation input during the history.
+
+        **Raises:**
+
+        A nonscalar rate or invalid solver controls raise `ValueError`. An invalid
+        rate value, failed occupation solve, or nonfinite spectrum raises at runtime.
+        """
+        ancestral = Transition(self.geometry._ancestral_backend(), self.frequency_map)
+        return ancestral.equilibrium_spectrum(
+            singleton_mutation_rate,
+            solver=solver,
+            rtol=rtol,
+            atol=atol,
+            max_steps=max_steps,
+            restart=restart,
+        )
 
     @eqx.filter_jit
     def advance(

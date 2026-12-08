@@ -1,4 +1,4 @@
-"""Lineax transient operators and occupation-count solves."""
+"""Lineax solves for occupation counts and stationary probabilities."""
 
 # Functional Core: operator construction and structured numerical results.
 import math
@@ -88,6 +88,43 @@ An immutable result with the supplied fields.
 """
 
 
+def _iterative_solver(
+    solver: Literal["gmres", "bicgstab"],
+    *,
+    size: int,
+    rtol: float,
+    atol: float,
+    max_steps: int,
+    restart: int,
+) -> lx.GMRES | lx.BiCGStab:
+    """Validate static controls and construct a nonsymmetric solver."""
+    # Tolerances are static Python configuration, so math validates them at
+    # tracing time; operator parameters and solve vectors stay in JAX.
+    if not (math.isfinite(rtol) and math.isfinite(atol)):
+        raise ValueError("rtol and atol must be finite")
+    if any(
+        not isinstance(limit, int) or isinstance(limit, bool)
+        for limit in (max_steps, restart)
+    ):
+        raise ValueError("max_steps and restart must be positive integers")
+    if not (
+        rtol >= 0 and atol >= 0 and rtol + atol > 0 and max_steps > 0 and restart > 0
+    ):
+        raise ValueError(
+            "Require nonnegative tolerances, positive total tolerance and iteration limits"
+        )
+    if solver == "gmres":
+        return lx.GMRES(
+            rtol=rtol,
+            atol=atol,
+            max_steps=max_steps,
+            restart=min(restart, size),
+        )
+    if solver == "bicgstab":
+        return lx.BiCGStab(rtol=rtol, atol=atol, max_steps=max_steps)
+    raise ValueError("solver must be 'gmres' or 'bicgstab'")
+
+
 def _solve_expected_visits(
     operator: lx.FunctionLinearOperator,
     *,
@@ -128,33 +165,10 @@ def _solve_expected_visits(
         errors reject the whole call. Floating-point paths and iteration counts can
         differ across backends. Global differentiability of solves is not certified.
     """
-    # Tolerances are static Python configuration, so math validates them at
-    # tracing time; operator parameters and solve vectors stay in JAX.
-    if not (math.isfinite(rtol) and math.isfinite(atol)):
-        raise ValueError("rtol and atol must be finite")
-    if any(
-        not isinstance(limit, int) or isinstance(limit, bool)
-        for limit in (max_steps, restart)
-    ):
-        raise ValueError("max_steps and restart must be positive integers")
-    if not (
-        rtol >= 0 and atol >= 0 and rtol + atol > 0 and max_steps > 0 and restart > 0
-    ):
-        raise ValueError(
-            "Require nonnegative tolerances, positive total tolerance and iteration limits"
-        )
     size = operator.in_size()
-    if solver == "gmres":
-        algorithm = lx.GMRES(
-            rtol=rtol,
-            atol=atol,
-            max_steps=max_steps,
-            restart=min(restart, size),
-        )
-    elif solver == "bicgstab":
-        algorithm = lx.BiCGStab(rtol=rtol, atol=atol, max_steps=max_steps)
-    else:
-        raise ValueError("solver must be 'gmres' or 'bicgstab'")
+    algorithm = _iterative_solver(
+        solver, size=size, rtol=rtol, atol=atol, max_steps=max_steps, restart=restart
+    )
     transpose = operator.T
     # Summing visits gives u = e_1 + Q.T u. Q acts on observables, so its
     # transpose is required here; using Q would solve a different occupation law.
@@ -191,3 +205,35 @@ def _solve_expected_visits(
     return ExpectedVisitsResult(
         visits, status, solution.result, solution.stats, residual, converged
     )
+
+
+def _equilibrium_distribution(
+    operator: lx.FunctionLinearOperator,
+    *,
+    solver: Literal["gmres", "bicgstab"],
+    rtol: float,
+    atol: float,
+    max_steps: int,
+    restart: int,
+) -> jax.Array:
+    """Solve the normalized forward fixed-point equation on the full grid."""
+    size = operator.in_size()
+    algorithm = _iterative_solver(
+        solver, size=size, rtol=rtol, atol=atol, max_steps=max_steps, restart=restart
+    )
+    forward = operator.T
+    rhs = jnp.full((size,), 1.0 / size, dtype=jnp.float64)
+    system = lx.FunctionLinearOperator(
+        lambda v: v - forward.mv(v) + rhs * jnp.sum(v),
+        jax.ShapeDtypeStruct((size,), jnp.float64),
+    )
+    pi = lx.linear_solve(system, rhs, algorithm).value
+    tolerance = atol + rtol
+    residual = jnp.max(jnp.abs(forward.mv(pi) - pi))
+    valid = (
+        jnp.all(jnp.isfinite(pi))
+        & (jnp.min(pi) >= -tolerance)
+        & (jnp.abs(pi.sum() - 1) <= tolerance)
+        & (residual <= tolerance)
+    )
+    return eqx.error_if(pi, ~valid, "Invalid stationary distribution or residual")

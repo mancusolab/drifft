@@ -11,7 +11,11 @@ import lineax as lx
 
 from ._backend import AbstractTransitionBackend
 from ._frequency import AbstractFrequencyMap
-from ._solve import ExpectedVisitsResult, _solve_expected_visits
+from ._solve import (
+    ExpectedVisitsResult,
+    _equilibrium_distribution,
+    _solve_expected_visits,
+)
 
 
 @final
@@ -386,4 +390,119 @@ class Transition(eqx.Module):
             max_steps=max_steps,
             restart=restart,
             throw=throw,
+        )
+
+    @eqx.filter_jit
+    def equilibrium_distribution(
+        self,
+        *,
+        solver: Literal["gmres", "bicgstab"] = "gmres",
+        rtol: float = 1e-10,
+        atol: float = 1e-12,
+        max_steps: int = 2000,
+        restart: int = 100,
+    ) -> jax.Array:
+        r"""Compute the full-grid stationary distribution of a square transition.
+
+        The normalized fixed point satisfies $P^T\pi=\pi$ and
+        $\sum_i\pi_i=1$. The caller must choose a process with a unique
+        stationary distribution, such as a neutral process with both directional
+        mutation rates strictly between zero and one.
+
+        !!! example "Example: Start a history under a separate ancestral process"
+
+            ```python
+            ancestral = drifft.Transition(
+                drifft.FFT(model.demography.initial_pop_size),
+                drifft.Mutation(forward_rate=1e-3, backward_rate=2e-3),
+            )
+            result = model.advance(ancestral.equilibrium_distribution())
+            ```
+
+        **Arguments:**
+
+        - `solver`: Nonsymmetric linear solver, either `"gmres"` or `"bicgstab"`.
+        - `rtol`, `atol`: Finite, nonnegative relative and absolute solve
+          tolerances. At least one must be positive.
+        - `max_steps`: Positive iteration limit. GMRES counts restart cycles.
+        - `restart`: Maximum basis size per GMRES cycle, capped at the state
+          dimension. BiCGStab ignores this positive integer.
+
+        **Returns:**
+
+        A float64 vector of length `source_size()` including loss and fixation.
+        All entries must be finite. Mass error, the magnitude of any negative
+        entry, and the maximum absolute stationarity residual must each be at
+        most `atol + rtol`. Entries retain their computed values.
+
+        **Raises:**
+
+        `ValueError` for a rectangular transition or invalid solver controls.
+        Numerical failure or a rejected candidate raises at runtime. Under
+        `vmap`, a failed member can raise for the whole batch.
+        """
+        if self.source_size() != self.dest_size():
+            raise ValueError("equilibrium_distribution requires a square transition")
+        return _equilibrium_distribution(
+            self.as_lineax(),
+            solver=solver,
+            rtol=rtol,
+            atol=atol,
+            max_steps=max_steps,
+            restart=restart,
+        )
+
+    @eqx.filter_jit
+    def equilibrium_spectrum(
+        self,
+        singleton_mutation_rate: float | jax.Array,
+        *,
+        solver: Literal["gmres", "bicgstab"] = "gmres",
+        rtol: float = 1e-9,
+        atol: float = 1e-11,
+        max_steps: int = 2000,
+        restart: int = 50,
+    ) -> jax.Array:
+        r"""Compute the equilibrium count spectrum under constant singleton input.
+
+        With diploid size $N$, per-copy rate $\mu$, and interior kernel $Q$,
+        the spectrum satisfies $x=Q^T x+2N\mu e_1$. Finite expected visits
+        before loss or fixation are a precondition.
+
+        **Arguments:**
+
+        - `singleton_mutation_rate`: Finite, nonnegative scalar rate per gene
+          copy per generation. New mutations enter at count one.
+        - `solver`: Nonsymmetric linear solver, either `"gmres"` or `"bicgstab"`.
+        - `rtol`, `atol`: Finite, nonnegative relative and absolute solve
+          tolerances. At least one must be positive.
+        - `max_steps`: Positive iteration limit. GMRES counts restart cycles.
+        - `restart`: Maximum basis size per GMRES cycle, capped at the state
+          dimension. BiCGStab ignores this positive integer.
+
+        **Returns:**
+
+        A float64 vector of length `source_size() - 2`. Entry zero is the
+        expected mass at count one. The sum is the total segregating mass.
+
+        **Raises:**
+
+        `ValueError` for a nonscalar rate, rectangular transition, or invalid
+        solver controls. An invalid rate value, failed occupation solve, or
+        nonfinite spectrum raises at runtime.
+        """
+        rate = jnp.asarray(singleton_mutation_rate, dtype=jnp.float64)
+        if rate.shape != ():
+            raise ValueError("singleton_mutation_rate must be scalar")
+        rate = eqx.error_if(
+            rate,
+            ~jnp.isfinite(rate) | (rate < 0),
+            "singleton_mutation_rate must be finite and nonnegative",
+        )
+        visits = self.expected_visits(
+            solver=solver, rtol=rtol, atol=atol, max_steps=max_steps, restart=restart
+        ).visits
+        spectrum = (2 * self.source_pop_size * rate) * visits
+        return eqx.error_if(
+            spectrum, ~jnp.all(jnp.isfinite(spectrum)), "Nonfinite equilibrium spectrum"
         )

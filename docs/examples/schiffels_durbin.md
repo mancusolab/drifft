@@ -23,9 +23,9 @@ Its population and original inference settings are undocumented; treat it as
 an illustrative input, not a uniquely identified history from the cited papers.
 
 Selection is additive with fitnesses $(1,0.9999,0.9998)$. Recurrent mutation
-at $10^{-8}$ in each direction occurs before selection. The derived allele
-starts absent at the oldest boundary, 55,940 generations ago. This ancestral
-condition and both mutation rates are part of the likelihood.
+at $10^{-8}$ in each direction occurs before selection. At the oldest boundary,
+55,940 generations ago, the population starts at mutation–selection–drift
+equilibrium for 14,448 diploid individuals under that same process.
 
 !!! note "Sample time"
 
@@ -46,8 +46,8 @@ log inputs alone do not certify gradient accuracy.
 
 ## Calculation
 
-The calculation uses Jacobi and RationalKrylov within intervals and FFT at
-size changes. A prepared [HypergeometricSampling](../api/sampling.md) operator
+The ancestral solve uses restarted GMRES with a 400-vector basis. The forward
+calculation uses Jacobi and RationalKrylov within intervals and FFT at size changes. A prepared [HypergeometricSampling](../api/sampling.md) operator
 then projects the final population distribution to 100 sampled gene copies.
 The complete code, including plotting, is shown below
 and available as a [Python script](schiffels_durbin.py).
@@ -65,7 +65,8 @@ uv run --with matplotlib python docs/examples/schiffels_durbin.py
 
 To run a standalone copy, save the code as `schiffels_durbin.py` beside a
 `data/` directory containing the [demographic table](data/schiffels_durbin.tsv).
-An earlier full run using SciPy sampling used about 5.1 GB of memory; see the
+An earlier run starting from an absent allele and using SciPy sampling used
+about 5.1 GB of memory; see the
 [measurement details](../benchmarks.md#schiffelsdurbin-likelihood-calculation).
 
 ```python
@@ -120,11 +121,9 @@ model = drifft.DemographicTransition(
     frequency_map=frequency_map,
 )
 
-# Explicit ancestral condition: the derived allele is absent at the oldest boundary.
-initial = jnp.zeros(2 * history.initial_pop_size + 1).at[0].set(1.0)
-# Return failure diagnostics for inspection instead of raising on numerical failure.
-result = model.advance(initial, throw=False)
-# In practice, check result.converged and that population mass is finite and sums to one.
+# Initialize at mutation–selection–drift equilibrium at the oldest population size.
+initial = model.equilibrium_distribution(restart=400, rtol=1e-5, atol=1e-13)
+result = model.advance(initial)
 population_probabilities = result.distribution
 
 # Sample 100 gene copies without replacement from the endpoint population.
@@ -176,9 +175,9 @@ Recorded output:
 
 ```text
 History endpoint: 252 generations ago
-P(K=5) = 4.12985e-05
-Log likelihood = -10.0947
-P(K=5 | sample segregating) = 0.03798
+P(K=5) = 4.14902e-05
+Log likelihood = -10.0901
+P(K=5 | sample segregating) = 0.0375522
 ```
 
 ![Conditional sample allele-count probabilities, highlighting 5 derived copies out of 100.](../_static/examples/schiffels_durbin_likelihood.svg)
@@ -193,12 +192,12 @@ separate treatment of linkage and ascertainment.
 
 ## Differentiate the sample likelihood
 
-Reuse both demographic and sampling geometry. Only the frequency map and its
-lightweight transition binding are constructed inside the objective:
+Reuse demographic and sampling geometry. Compute the ancestral equilibrium
+inside the objective so it varies with the fitted mutation and selection parameters.
 
 ```python
-def log_likelihood(parameters):
-    s, u, v = parameters
+def log_likelihood(log_parameters):
+    s, u, v = jnp.exp(log_parameters)
     # Preserve the mutation-then-selection order used in the forward calculation.
     process = drifft.Composition(
         drifft.Mutation(forward_rate=u, backward_rate=v),
@@ -206,6 +205,7 @@ def log_likelihood(parameters):
     )
     # Rebind the process while reusing demographic geometry and algorithm settings.
     transition = drifft.DemographicTransition(geometry, process, method=method)
+    initial = transition.equilibrium_distribution(restart=400, rtol=1e-5, atol=1e-13)
     population = transition.advance(initial).distribution
     # Sampling sums over latent population counts; its fixed geometry is reusable.
     probabilities = sampling.advance(population)
@@ -213,13 +213,20 @@ def log_likelihood(parameters):
     return jnp.log(probabilities[observed_count])
 
 
-# The gradient has entries for s, u, and v, in the same order as the input.
-value_and_gradient = jax.jit(jax.value_and_grad(log_likelihood))
-loglik, gradient = value_and_gradient(jnp.array([2e-4, 1e-8, 1e-8]))
+# Each JVP differentiates the full calculation along one log parameter.
+@jax.jit
+def directional_derivative(log_parameters, direction):
+    return jax.jvp(log_likelihood, (log_parameters,), (direction,))
+
+
+log_parameters = jnp.log(jnp.array([2e-4, 1e-8, 1e-8]))
+gradient = jnp.stack([
+    directional_derivative(log_parameters, direction)[1] for direction in jnp.eye(3)
+])
 ```
 
-This differentiates the unconditional single-site count likelihood with respect to selection
-and both recurrent mutation rates. For sample-segregating ascertainment, divide
+The entries are derivatives of the unconditional single-site log likelihood with
+respect to log selection strength, log forward rate, and log backward rate. For sample-segregating ascertainment, divide
 by `probabilities[1:-1].sum()` before taking the log. Sampling sizes and geometry
 remain fixed; gradients pass through the population probabilities. For an array
 `observed_counts` of independent sites sharing this model and sample size, sum
@@ -234,7 +241,7 @@ sampling `accuracy` separately; its row-error budget does not bound relative
 errors in rare sample bins or conditional likelihoods. See the
 [sampling method](../methods/hypergeometric.md) for the approximation contract.
 
-For this default history, sampling at `accuracy=1e-10` agreed with a SciPy
+In the earlier run starting from an absent allele, sampling at `accuracy=1e-10` agreed with a SciPy
 hypergeometric reference to a maximum relative difference of $4.2\times10^{-11}$
 across both unconditional and sample-segregating probabilities. Both
 log-likelihood differences were below $4.0\times10^{-11}$. Tightening sampling

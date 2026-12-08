@@ -49,11 +49,9 @@ model = drifft.DemographicTransition(
     frequency_map=frequency_map,
 )
 
-# Explicit ancestral condition: the derived allele is absent at the oldest boundary.
-initial = jnp.zeros(2 * history.initial_pop_size + 1).at[0].set(1.0)
-# Return failure diagnostics for inspection instead of raising on numerical failure.
-result = model.advance(initial, throw=False)
-# In practice, check result.converged and that population mass is finite and sums to one.
+# Initialize at mutation–selection–drift equilibrium at the oldest population size.
+initial = model.equilibrium_distribution(restart=400, rtol=1e-5, atol=1e-13)
+result = model.advance(initial)
 population_probabilities = result.distribution
 
 # Sample 100 gene copies without replacement from the endpoint population.

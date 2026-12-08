@@ -69,7 +69,8 @@ not only a one-generation transition.
 | NUFFT | Lower `atol` for values and `grad_atol` for parameter derivatives; `tail_tol` and `nufft_tol` can request stricter numerical evaluation. |
 | Jacobi | Lower `atol` or `grad_atol` for automatic rank, quadrature, and sampling; explicit `rank` overrides projection planning. |
 | Krylov | Increase `dimension`; lower `rtol` and `atol`. |
-| Expected visits | Lower solver tolerances and increase iteration limits. Check sensitivity to backend settings separately. |
+| Expected visits and equilibrium spectra | Check the occupation solve and vary backend accuracy separately. A per-copy input rate scales the expected visits into an equilibrium spectrum. |
+| Equilibrium distributions | Check total mass, negative entries, and the one-generation residual. With slow mixing, compare the statistic under different solver tolerances and backend settings. If GMRES stagnates, increasing `restart` lets it retain more directions per cycle and requires more memory. |
 
 For reduced Jacobi evolution, prepare `max_strength` to cover the absolute
 values of both diploid selection coefficients over your parameter range.
