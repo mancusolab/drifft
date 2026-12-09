@@ -1,0 +1,26 @@
+{
+  "method": "_SDHoldMethod",
+  "rational_from_hold_generations": 3800,
+  "times_seconds": {
+    "geometry": 36.655729041900486,
+    "first_equilibrium": 25.753681791946292,
+    "first_propagation": 71.2785290828906,
+    "sampling_geometry": 0.10654354188591242,
+    "first_sampling": 0.3070813752710819,
+    "first_total": 134.10993033321574,
+    "warm_equilibrium": 23.798622499685735,
+    "warm_propagation": 25.38251858437434,
+    "warm_sampling": 0.0061661251820623875,
+    "warm_total": 49.18981408281252
+  },
+  "likelihood": 4.149017707179866e-05,
+  "log_likelihood": -10.090053855809886,
+  "conditional": 0.03755220270257149,
+  "sample_mass": 0.9999999999931058,
+  "platform": "macOS-26.4.1-arm64-arm-64bit",
+  "device": "cpu:0",
+  "jax": "0.12.0.1",
+  "dimension": 192,
+  "rtol": 1e-10,
+  "atol": 1e-13
+}

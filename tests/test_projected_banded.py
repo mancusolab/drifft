@@ -36,6 +36,14 @@ def test_compact_projection_against_independent_cardinal_polynomials():
             E[i, a] = np.prod((q[i] - others) / (nodes[a] - others))
     eye = jnp.eye(nodes.size)
     C = backend._assemble(weights, rows)
+    lower, upper = backend.plan.upper_bandwidth, backend.plan.lower_bandwidth
+    packed = C.forward_band(lower, upper)
+    i = np.arange(nodes.size)[:, None]
+    j = i + np.arange(lower + upper + 1) - lower
+    expected = np.where(
+        (j >= 0) & (j < nodes.size), (R @ E).T[i, j.clip(0, nodes.size - 1)], 0
+    )
+    np.testing.assert_allclose(packed, expected, atol=1e-13)
     np.testing.assert_allclose(jax.vmap(C.advance)(eye), R @ E, atol=1e-13)
     np.testing.assert_allclose(jax.vmap(C.expect)(eye), (R @ E).T, atol=1e-13)
     np.testing.assert_allclose(
@@ -65,7 +73,12 @@ def test_compact_projection_against_independent_cardinal_polynomials():
 
 
 @pytest.mark.parametrize(
-    "method", [drifft.Sequential(), drifft.PolynomialKrylov(dimension=16)]
+    "method",
+    [
+        drifft.Sequential(),
+        drifft.PolynomialKrylov(dimension=16),
+        drifft.RationalKrylov(dimension=32),
+    ],
 )
 def test_projected_epoch_derivatives_with_absorption_and_source(method):
     """Selected/mutated projected powers agree with full-count derivatives."""
@@ -76,12 +89,12 @@ def test_projected_epoch_derivatives_with_absorption_and_source(method):
     source = jnp.zeros_like(mass).at[0].set(0.01)
     reward = jnp.cos(jnp.arange(m - 1) * 0.03)
 
-    def objective(theta, backend):
+    def objective(theta, backend, solver):
         mapping = drifft.Composition(
             drifft.Underdominance(theta[0]), drifft.Mutation(theta[1], 0.003)
         )
         return (
-            method.advance(
+            solver.advance(
                 backend,
                 mass,
                 frequency_map=mapping,
@@ -92,15 +105,22 @@ def test_projected_epoch_derivatives_with_absorption_and_source(method):
             @ reward
         )
 
-    def values(backend):
-        return jax.jit(jax.vmap(jax.value_and_grad(lambda x: objective(x, backend))))(
-            jnp.array([[0.01, 0.002], [0.03, 0.001]])
-        )
+    def values(backend, solver):
+        return jax.jit(
+            jax.vmap(jax.value_and_grad(lambda x: objective(x, backend, solver)))
+        )(jnp.array([[0.01, 0.002], [0.03, 0.001]]))
 
-    expected = values(drifft.Dense(m // 2))
-    actual = values(geom)
+    expected = values(drifft.Dense(m // 2), drifft.Sequential())
+    actual = values(geom, method)
     for a, e in zip(actual, expected, strict=True):
         np.testing.assert_allclose(a, e, atol=3e-10, rtol=1e-9)
+    if isinstance(method, drifft.RationalKrylov):
+        theta = jnp.array([0.01, 0.002])
+        direction = jnp.array([0.2, -0.5])
+        _, tangent = jax.jit(
+            lambda x, dx: jax.jvp(lambda t: objective(t, geom, method), (x,), (dx,))
+        )(theta, direction)
+        np.testing.assert_allclose(tangent, expected[1][0] @ direction, atol=3e-10)
 
 
 def test_element_and_root_crossings():
@@ -223,3 +243,74 @@ def test_tiny_resolution_uses_exact_count_grid():
     backend = drifft.Banded(32, corner_size=4, resolution=1e-320)
     np.testing.assert_array_equal(backend.nodes, np.arange(65) / 64)
     assert backend.edges.size == 0
+
+
+def test_rational_banded_prepares_packed_reduced_forward_operator():
+    """One LU covers the reduced state, including killing and affine forcing."""
+    import lineax as lx
+
+    from drifft._evolution.band_lu import BandedEpochOperator
+
+    backend = drifft.Banded(96, corner_size=8, resolution=6, nodes_per_element=8)
+    mapping = drifft.Mutation(0.001, 0.002)
+
+    def prepare(method):
+        return drifft.prepare_epoch(
+            method,
+            backend,
+            frequency_map=mapping,
+            generations=17,
+            segregating=True,
+            source_mass=jnp.full(191, 0.0001),
+        )
+
+    rational = prepare(drifft.RationalKrylov())
+    compact = prepare(drifft.Sequential())
+    assert isinstance(rational.operator, BandedEpochOperator)
+    assert isinstance(compact.operator, lx.FunctionLinearOperator)
+    assert rational.operator.band.shape == (
+        backend.nodes.size,
+        backend.plan.lower_bandwidth + backend.plan.upper_bandwidth + 1,
+    )
+    expected = jax.vmap(compact.operator.mv)(jnp.eye(backend.nodes.size + 1)).T
+    np.testing.assert_allclose(
+        rational.operator.as_matrix(), expected, rtol=0, atol=1e-14
+    )
+
+    rhs = jnp.linspace(-1.0, 2.0, expected.shape[0])
+    shift = 11.5
+    for operator, matrix in (
+        (rational.operator, expected),
+        (rational.operator.T, expected.T),
+    ):
+        x, success = operator.shifted_solve(shift)(rhs)
+        assert bool(success)
+        np.testing.assert_allclose(
+            (1 + shift) * x - shift * (matrix @ x), rhs, atol=2e-13
+        )
+
+
+@pytest.mark.parametrize("lower,upper", [(2, 1), (1, 3), (0, 2), (2, 0), (0, 0)])
+def test_banded_factor_solve_and_transpose(lower, upper):
+    """Partial pivots, fill-in and both substitutions reproduce the dense solves."""
+    from drifft._evolution.band_lu import factor_band
+
+    n = 9
+    rng = np.random.default_rng(91)
+    rows = np.arange(n)[:, None]
+    cols = rows + np.arange(lower + upper + 1) - lower
+    packed = np.where((cols >= 0) & (cols < n), rng.normal(size=cols.shape), 0)
+    if lower and upper:
+        packed[0, lower] = 0
+    dense = np.zeros((n, n))
+    np.add.at(dense, (rows, cols.clip(0, n - 1)), packed)
+    factor = factor_band(jnp.asarray(packed), lower)
+    assert bool(factor.valid)
+    if lower and upper:
+        assert int(factor.pivots[0]) > 0
+    rhs = rng.normal(size=n)
+    for transpose in (False, True):
+        matrix = dense.T if transpose else dense
+        x = factor.solve(jnp.asarray(rhs), transpose=transpose)
+        np.testing.assert_allclose(matrix @ x, rhs, rtol=2e-12, atol=2e-12)
+    assert not bool(factor_band(jnp.zeros_like(packed), lower).valid)

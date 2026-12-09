@@ -34,6 +34,7 @@ from .._backend import AbstractTransitionBackend, Banded, Jacobi
 from .._backend._hard_banded import HardBanded
 from .._frequency import AbstractFrequencyMap
 from .._operator import Transition
+from .band_lu import BandedEpochOperator
 from .parameterized import _JacobiOperator
 from .problem import EpochProblem, _identity
 
@@ -147,7 +148,14 @@ def _prepare_jacobi(
 @_prepare_epoch.register(HardBanded)
 @_prepare_epoch.register(Banded)
 def _prepare_grouped(
-    backend, frequency_map, generations, segregating, source, augmented
+    backend,
+    frequency_map,
+    generations,
+    segregating,
+    source,
+    augmented,
+    *,
+    banded_solve=False,
 ):
     """Group counts once, power H.T, then apply the final representative rows."""
     probabilities = Transition(backend, frequency_map).probabilities
@@ -201,9 +209,17 @@ def _prepare_grouped(
         return mass
 
     size = groups + int(augmented)
-    operator = lx.FunctionLinearOperator(
-        advance, jax.ShapeDtypeStruct((size,), source.dtype)
-    )
+    if banded_solve:
+        plan = backend.plan
+        # The plan describes expectation rows. Population evolution uses H.T.
+        band = hybrid.forward_band(plan.upper_bandwidth, plan.lower_bandwidth)
+        if segregating:
+            band = band.at[0].set(0).at[-1].set(0)
+        operator = BandedEpochOperator(band, plan.upper_bandwidth, encoded_source)
+    else:
+        operator = lx.FunctionLinearOperator(
+            advance, jax.ShapeDtypeStruct((size,), source.dtype)
+        )
     scale = (
         1 + (generations - 1) * jnp.sum(jnp.abs(source))
         if augmented

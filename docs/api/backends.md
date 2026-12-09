@@ -46,6 +46,9 @@ parameter-domain bounds, and the distinction between bounds and budgets.
 
 ## Projected Banded evolution
 
+See the [Banded theory chapter](../methods/banded.md) for the encoder, reduced
+power, and error controls.
+
 ::: drifft.Banded
     options:
       members: false
@@ -87,4 +90,7 @@ new default of 8 when migrating a hard-group configuration.
 `tail_tol` bounds omitted mass per binomial row. The natural logarithm
 of the one-step interpolation bound is available as `log_projection_bound`;
 floating-point and tail errors are additional. Sequential and PolynomialKrylov
-support projected holds. RationalKrylov shifted solves remain unsupported.
+support projected holds. RationalKrylov packs the reduced matrix into diagonals and reuses one pivoted
+band LU per basis construction. For $n$ nodes and lower and upper bandwidths
+$l,u$, factor storage is $O(n(2l+u+1))$. An affine source is handled separately
+and does not widen the band.

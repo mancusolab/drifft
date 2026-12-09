@@ -138,9 +138,28 @@ in a separate checkout.
 
 ## Schiffels–Durbin likelihood calculation
 
-These recorded measurements accompany the [sample-likelihood example](examples/schiffels_durbin.md).
-The benchmark initialized the derived allele as absent. The example now starts
-at ancestral equilibrium, so the timings below exclude the equilibrium solve.
+The [sample-likelihood example](examples/schiffels_durbin.md) starts at
+ancestral equilibrium and ends 252 generations ago. On an arm64 macOS CPU
+with JAX 0.12.0.1 and float64, Banded with Sequential had the shortest measured
+runtime. All configurations used FFT at interval boundaries.
+
+| Hold method | First full run | Warm propagation | Warm full run |
+| --- | ---: | ---: | ---: |
+| Banded + Sequential | 121.9 s | 25.0 s | 48.3 s |
+| Banded + rational Krylov on the two longest holds, Sequential elsewhere | 134.1 s | 25.4 s | 49.2 s |
+| Banded + rational Krylov (192 vectors, band LU) | 190.1 s | 59.7 s | 80.6 s |
+| Jacobi + rational Krylov (128 vectors) | 278.2 s | 36.6 s | 155.6 s |
+
+The first run includes geometry setup and compilation. The warm run reuses
+both and recomputes equilibrium, propagation, and sampling. Plotting is
+excluded. Each configuration had one warm full run. Sequential was faster in
+51 of 53 individual Banded holds, and all four configurations gave
+$P(K=5)=4.14902\times10^{-5}$ to the displayed precision.
+
+### Earlier benchmark with an initially absent allele
+
+The following Jacobi measurements used a different initial distribution and
+excluded the ancestral equilibrium solve.
 
 For the default history, all 53 interval checks passed with 128 Krylov vectors.
 Total probability mass differed from one by $4.3\times10^{-12}$, and every

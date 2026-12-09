@@ -1,0 +1,29 @@
+{
+  "dimension": 192,
+  "rtol": 1e-10,
+  "atol": 1e-13,
+  "backend": "Banded",
+  "method": "RationalKrylov",
+  "device": "cpu:0",
+  "platform": "macOS-26.4.1-arm64-arm-64bit",
+  "jax": "0.12.0.1",
+  "times_seconds": {
+    "geometry": 33.922434667125344,
+    "first_equilibrium": 22.504273042082787,
+    "first_propagation": 137.12415387528017,
+    "sampling_geometry": 0.08876999979838729,
+    "first_sampling": 0.25553970830515027,
+    "first_total": 193.89719741698354,
+    "warm_equilibrium": 24.11973633337766,
+    "warm_propagation": 76.71856070915237,
+    "warm_sampling": 0.0055927918292582035,
+    "warm_total": 100.84424320887774
+  },
+  "likelihood": 4.149017707220851e-05,
+  "log_likelihood": -10.090053855800008,
+  "conditional": 0.03755220270159627,
+  "sample_mass": 0.9999999999941038,
+  "wall_endpoint": 252,
+  "generations": 55688,
+  "process_peak_rss_bytes": 5039456256
+}

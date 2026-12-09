@@ -36,13 +36,13 @@ frequency_map = drifft.Composition(
     drifft.Mutation(forward_rate=1e-8, backward_rate=1e-8),
     drifft.AdditiveSelection(s=2e-4),
 )
-# Use reduced Jacobi geometry for holds and FFT for changes between count grids.
+# Use projected Banded geometry for holds and FFT at interval boundaries.
 geometry = history.prepare(
-    backend_factory=drifft.Jacobi,
+    backend_factory=drifft.Banded,
     boundary_backend_factory=drifft.FFT,
 )
-# Approximate long holds with a Krylov basis capped at 128 vectors.
-method = drifft.RationalKrylov(dimension=128, rtol=1e-10, atol=1e-13)
+# Advance one generation at a time in the reduced Banded coordinates.
+method = drifft.Sequential()
 model = drifft.DemographicTransition(
     geometry,
     method=method,

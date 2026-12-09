@@ -15,7 +15,7 @@ distribution.
 | [`FFT`](../api/backends.md#drifft.FFT) | Default for one-generation transitions and Sequential evolution. |
 | [`NUFFT`](../api/backends.md#drifft.NUFFT) | When retained FFT geometry is too large; trades storage for computation. |
 | [`Jacobi`](../api/backends.md#drifft.Jacobi) | For reduced-state evolution with Krylov across long constant-size intervals. |
-| [`Banded`](../api/backends.md#drifft.Banded) | Experimental local Chebyshev projection for local frequency maps, with compact reduced Sequential and PolynomialKrylov powers. |
+| [`Banded`](../api/backends.md#drifft.Banded) | For local frequency maps and repeated constant-size holds. Uses a [projected banded matrix](../methods/banded.md) in reduced coordinates. |
 | [`Dense`](../api/backends.md#drifft.Dense) | As an independent binomial reference for small populations. |
 
 For one generation, pass a backend instance to [`Transition`](../api/transitions.md#drifft.Transition):
@@ -66,7 +66,7 @@ They are configured separately from the backend:
 | --- | --- |
 | [`Sequential`](../api/methods.md#drifft.Sequential) | Default: applies the transition each generation. Supports higher-order derivatives. |
 | [`PolynomialKrylov`](../api/methods.md#drifft.PolynomialKrylov) | To approximate long intervals using operator applications, without shifted linear solves. Works with FFT or NUFFT for custom frequency maps. |
-| [`RationalKrylov`](../api/methods.md#drifft.RationalKrylov) | To approximate long intervals using shifted solves. Pair with Jacobi to perform these solves in reduced coordinates. |
+| [`RationalKrylov`](../api/methods.md#drifft.RationalKrylov) | To approximate long intervals using shifted solves. Pair with Banded or Jacobi to perform these solves in reduced coordinates. |
 
 For a population history, pass a backend **factory** to `history.prepare`,
 then bind the resulting geometry to a frequency map and method instance.
@@ -105,10 +105,11 @@ input-dependent projections do not provide the matched transpose required by
 `model.expect()`.
 
 RationalKrylov also accepts FFT, NUFFT, and Dense, using shifted solves in
-population coordinates. Banded supports Sequential and PolynomialKrylov. Neither Krylov method guarantees a speedup
+population coordinates. Banded uses pivoted band LU with RationalKrylov and
+compact reduced actions with Sequential and PolynomialKrylov. Neither Krylov method guarantees a speedup
 or falls back to Sequential on failure. See the [method API](../api/methods.md)
 for controls and the [Schiffels–Durbin example](../examples/schiffels_durbin.md)
-for a larger Jacobi/RationalKrylov calculation.
+for a full history using Banded with Sequential.
 
 ## Compare configurations
 

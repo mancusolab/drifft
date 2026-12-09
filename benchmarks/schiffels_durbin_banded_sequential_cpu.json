@@ -1,0 +1,26 @@
+{
+  "method": "Sequential",
+  "rational_from_hold_generations": 5000,
+  "times_seconds": {
+    "geometry": 34.11969533422962,
+    "first_equilibrium": 22.171309791970998,
+    "first_propagation": 65.24845079192892,
+    "sampling_geometry": 0.08839745773002505,
+    "first_sampling": 0.24503929214552045,
+    "first_total": 121.88001095922664,
+    "warm_equilibrium": 23.354156333953142,
+    "warm_propagation": 24.984436959028244,
+    "warm_sampling": 0.005287500098347664,
+    "warm_total": 48.34590795915574
+  },
+  "likelihood": 4.149017707190343e-05,
+  "log_likelihood": -10.09005385580736,
+  "conditional": 0.037552202702688636,
+  "sample_mass": 0.9999999999982995,
+  "platform": "macOS-26.4.1-arm64-arm-64bit",
+  "device": "cpu:0",
+  "jax": "0.12.0.1",
+  "dimension": 192,
+  "rtol": 1e-10,
+  "atol": 1e-13
+}

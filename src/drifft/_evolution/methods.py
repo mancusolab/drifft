@@ -46,6 +46,7 @@ from .autodiff import _cached_power_action, _frechet_action, _power_action
 from .operators import _numerical_operator, _operator_pushforward
 from .preparation import (
     _prepare_epoch,
+    _prepare_grouped,
     validate_domain,
     validate_representation,
 )
@@ -261,6 +262,16 @@ def prepare_epoch(
         return EpochProblem(
             operator, _identity, 0, _identity, offset, False, jnp.asarray(1.0)
         )
+    if isinstance(backend, Banded) and isinstance(method, RationalKrylov):
+        return _prepare_grouped(
+            backend,
+            frequency_map,
+            generations,
+            segregating,
+            source,
+            source_mass is not None,
+            banded_solve=True,
+        )
     return _prepare_epoch(
         backend,
         frequency_map,
@@ -412,7 +423,7 @@ class AbstractKrylovMethod(AbstractEpochMethod):
         value checks are deferred to preparation, including for zero generations.
         """
         validate_representation(backend, frequency_map, method_name=type(self).__name__)
-        if isinstance(backend, (Banded, HardBanded)) and not self._polynomial:
+        if isinstance(backend, HardBanded) and not self._polynomial:
             raise TypeError(
                 f"{type(backend).__name__} supports Sequential and PolynomialKrylov; structured shifted solves are unavailable"
             )
@@ -545,7 +556,8 @@ class RationalKrylov(AbstractKrylovMethod):
     slow, near-stationary dynamics with fewer basis vectors, reducing the cost
     of long intervals when the savings outweigh the shifted-solve cost.
     [`Jacobi`][drifft.Jacobi] uses a reusable dense LU factorization for shifted solves;
-    Banded holds are unsupported. Other backends use unpreconditioned Lineax GMRES.
+    Banded uses pivoted band LU on its reduced matrix. Other public backends use
+    unpreconditioned Lineax GMRES.
     Inner failures are reported as `linear_solve_failed`, independently of
     the outer power tolerances.
 

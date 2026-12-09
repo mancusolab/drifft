@@ -58,6 +58,29 @@ class Hybrid(eqx.Module):
     interfaces: tuple[jax.Array, ...]
     blocks: tuple[_Block, ...] = eqx.field(static=True)
 
+    def forward_band(self, lower, upper):
+        """Pack the forward matrix H.T with its diagonal at slot lower."""
+        corner = self.lower_corner.shape[0]
+        core_size = self.core.coefficients.shape[0]
+        right = corner + core_size
+        band = jnp.zeros((right + corner, lower + upper + 1), self.lower_corner.dtype)
+
+        def insert(target, row, col, weights):
+            rows = row + jnp.arange(weights.shape[0])[:, None]
+            cols = col + jnp.arange(weights.shape[1])
+            return target.at[cols, lower + rows - cols].set(
+                weights, unique_indices=True
+            )
+
+        band = insert(band, 0, 0, self.lower_corner)
+        band = insert(band, right, right, self.upper_corner)
+        band = insert(
+            band, corner, corner + self.core.starts[:, None], self.core.coefficients
+        )
+        for block, weights in zip(self.blocks, self.interfaces, strict=True):
+            band = insert(band, block.row, block.col, weights)
+        return band
+
     def _apply(self, vector, transpose):
         corner = self.lower_corner.shape[0]
         upper = vector.size - corner
@@ -95,6 +118,8 @@ class HybridPlan(eqx.Module):
     starts: jax.Array
     incoming: jax.Array
     incoming_width: int = eqx.field(static=True)
+    lower_bandwidth: int = eqx.field(static=True)
+    upper_bandwidth: int = eqx.field(static=True)
     band_width: int = eqx.field(static=True)
     corner: int = eqx.field(static=True)
     blocks: tuple[_Block, ...] = eqx.field(static=True)
@@ -182,7 +207,17 @@ def plan_windows(membership, begin, end, corner, first, last):
         incoming[cols] = np.minimum(incoming[cols], i)
         incoming_stop[cols] = i + 1
     incoming_width = int((incoming_stop - incoming).max(initial=0))
+    lower_bandwidth = upper_bandwidth = max(0, corner - 1)
+    if width:
+        offsets = np.arange(size) - starts
+        lower_bandwidth = max(lower_bandwidth, int(offsets.max()))
+        upper_bandwidth = max(upper_bandwidth, width - 1 - int(offsets.min()))
+    for block in blocks:
+        lower_bandwidth = max(lower_bandwidth, block.row + block.height - 1 - block.col)
+        upper_bandwidth = max(upper_bandwidth, block.col + block.width - 1 - block.row)
     return HybridPlan(
+        lower_bandwidth=lower_bandwidth,
+        upper_bandwidth=upper_bandwidth,
         membership=jnp.asarray(membership, dtype=jnp.int32),
         begin=jnp.asarray(begin, dtype=jnp.int32),
         end=jnp.asarray(end, dtype=jnp.int32),

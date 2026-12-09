@@ -31,6 +31,7 @@ import jax
 import jax.numpy as jnp
 import lineax as lx
 
+from .band_lu import BandedEpochOperator
 from .problem import EpochProblem, PowerResult
 
 
@@ -157,6 +158,16 @@ def _dense_shifted_solve(matrix, steps):
         )
 
     return solve
+
+
+def _direct_shifted_solve(operator, steps):
+    """Build the resolvent factorization supported by this representation."""
+    if isinstance(operator, lx.MatrixLinearOperator):
+        return _dense_shifted_solve(operator.matrix, steps)
+    if isinstance(operator, BandedEpochOperator):
+        solve = operator.shifted_solve(_rational_shift(steps))
+        return lambda rhs: _ShiftedSolveResult(*solve(rhs))
+    return None
 
 
 def _rational_projection(problem, seed, dimension, shifted_solve, *, return_basis):
@@ -336,13 +347,10 @@ def project(
         return _polynomial_power_action(
             problem, seed, dimension, return_basis=return_basis
         )
-    if isinstance(problem.operator, lx.MatrixLinearOperator):
-        solve = (
-            _dense_shifted_solve(problem.operator.matrix, problem.steps)
-            if shifted_solve is None
-            else shifted_solve
-        )
+    if shifted_solve is None:
+        shifted_solve = _direct_shifted_solve(problem.operator, problem.steps)
+    if shifted_solve is not None:
         return _rational_projection(
-            problem, seed, dimension, solve, return_basis=return_basis
+            problem, seed, dimension, shifted_solve, return_basis=return_basis
         )
     return _gmres_power_action(problem, seed, dimension, return_basis=return_basis)
