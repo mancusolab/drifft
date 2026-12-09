@@ -52,6 +52,7 @@ def _operator_pushforward(operator, direction):
     return lx.TangentLinearOperator(operator, direction)
 
 
+@singledispatch
 def _contract_operator_factors(operator, template, left, right):
     """Apply DA* to fixed factors left @ right.T in active PyTree coordinates.
 

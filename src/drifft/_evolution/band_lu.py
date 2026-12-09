@@ -8,6 +8,8 @@ import jax
 import jax.numpy as jnp
 import lineax as lx
 
+from .operators import _contract_operator_factors
+
 
 class _BandLU(NamedTuple):
     """Step-local row swaps and multipliers, plus the widened upper factor."""
@@ -119,13 +121,15 @@ class BandedEpochOperator(lx.AbstractLinearOperator):
     source: jax.Array | None
     transposed: bool = eqx.field(static=True, default=False)
 
+    def _columns(self, row):
+        """Map packed slots to population columns, clipping zero-padding slots."""
+        size, width = self.band.shape
+        return jnp.clip(row + jnp.arange(width) - self.lower, 0, size - 1)
+
     def mv(self, vector):
         """Apply the population band and the optional homogeneous coordinate."""
         pop = vector if self.source is None else vector[:-1]
-        cols = (
-            jnp.arange(pop.size)[:, None] + jnp.arange(self.band.shape[1]) - self.lower
-        )
-        cols = jnp.clip(cols, 0, pop.size - 1)  # Padding coefficients are zero.
+        cols = self._columns(jnp.arange(pop.size)[:, None])
         if not self.transposed:
             result = jnp.sum(self.band * pop[cols], axis=1)
         else:
@@ -185,6 +189,32 @@ class BandedEpochOperator(lx.AbstractLinearOperator):
             return x, factors.valid & jnp.all(jnp.isfinite(x))
 
         return solve
+
+
+@_contract_operator_factors.register(BandedEpochOperator)
+def _contract_banded_factors(operator, template, left, right):
+    """Return cotangents for the active leaves of the stored forward operator.
+
+    For factors L and R, entry (i, j) receives L[i] @ R[j]. Transposing
+    the operator swaps the factors. The final column of an augmented forward
+    operator stores the affine source above the homogeneous coordinate.
+    """
+    if operator.transposed:
+        left, right = right, left
+    size = operator.band.shape[0]
+    result = template
+    if template.band is not None:
+
+        def contract_row(i):
+            """Gather only this row's columns to bound workspace by width × rank."""
+            return right[operator._columns(i)] @ left[i]
+
+        band = jax.lax.map(contract_row, jnp.arange(size))
+        result = eqx.tree_at(lambda op: op.band, result, band)
+    if template.source is not None:
+        source = left[:size] @ right[size]
+        result = eqx.tree_at(lambda op: op.source, result, source)
+    return result
 
 
 @lx.is_diagonal.register(BandedEpochOperator)

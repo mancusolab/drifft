@@ -314,3 +314,48 @@ def test_banded_factor_solve_and_transpose(lower, upper):
         x = factor.solve(jnp.asarray(rhs), transpose=transpose)
         np.testing.assert_allclose(matrix @ x, rhs, rtol=2e-12, atol=2e-12)
     assert not bool(factor_band(jnp.zeros_like(packed), lower).valid)
+
+
+@pytest.mark.parametrize("transposed", [False, True])
+@pytest.mark.parametrize(
+    "has_source,band_active,source_active",
+    [
+        (False, True, False),
+        (True, True, True),
+        (True, False, True),
+        (True, True, False),
+        (True, False, False),
+    ],
+)
+def test_packed_band_pullback_matches_action_vjp(
+    transposed, has_source, band_active, source_active
+):
+    """Check every packed slot and inactive leaf against ordinary AD of mv."""
+    import equinox as eqx
+
+    from drifft._evolution.band_lu import BandedEpochOperator
+    from drifft._evolution.operators import _contract_operator_factors
+
+    rng = np.random.default_rng(51)
+    n, width, rank = 9, 6, 4
+    band = jnp.asarray(rng.normal(size=(n, width)))
+    columns = np.arange(n)[:, None] + np.arange(width) - 1
+    band = jnp.where((columns >= 0) & (columns < n), band, 0.0)
+    source = jnp.asarray(rng.normal(size=n)) if has_source else None
+    operator = BandedEpochOperator(band, 1, source, transposed)
+    template = operator
+    if not band_active:
+        template = eqx.tree_at(lambda op: op.band, template, None)
+    if has_source and not source_active:
+        template = eqx.tree_at(lambda op: op.source, template, None)
+    left, right = jnp.asarray(rng.normal(size=(2, n + int(has_source), rank)))
+    _, pullback = eqx.filter_vjp(lambda op: jax.vmap(op.mv)(right.T), operator)
+    expected = pullback(left.T)[0]
+    actual = eqx.filter_jit(_contract_operator_factors)(operator, template, left, right)
+    assert jax.tree.structure(actual) == jax.tree.structure(template)
+    for value, reference, active in (
+        (actual.band, expected.band, band_active),
+        (actual.source, expected.source, source_active),
+    ):
+        if active:
+            np.testing.assert_allclose(value, reference, rtol=1e-12, atol=1e-12)
