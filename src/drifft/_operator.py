@@ -9,7 +9,7 @@ import jax
 import jax.numpy as jnp
 import lineax as lx
 
-from ._backend import AbstractTransitionBackend, Banded
+from ._backend import AbstractTransitionBackend, Banded, CorrectedToeplitz
 from ._frequency import AbstractFrequencyMap
 from ._solve import (
     ExpectedVisitsResult,
@@ -184,9 +184,9 @@ class Transition(eqx.Module):
         return self.frequency_map.apply(frequencies)
 
     def _actions(self):
-        """Use the local grouped operator for square Banded frequency-map models."""
+        """Use the local grouped operator for square grouped frequency-map models."""
         if (
-            isinstance(self.backend, Banded)
+            isinstance(self.backend, (Banded, CorrectedToeplitz))
             and self.frequency_map is not None
             and self.source_pop_size == self.backend.pop_size
         ):

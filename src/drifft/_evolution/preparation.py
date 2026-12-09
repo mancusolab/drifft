@@ -30,7 +30,7 @@ import jax
 import jax.numpy as jnp
 import lineax as lx
 
-from .._backend import AbstractTransitionBackend, Banded, Jacobi
+from .._backend import AbstractTransitionBackend, Banded, CorrectedToeplitz, Jacobi
 from .._frequency import AbstractFrequencyMap
 from .._operator import Transition
 from .parameterized import _JacobiOperator
@@ -49,6 +49,8 @@ def validate_domain(backend, distribution, frequency_map):
     """Retain runtime domain checks even when no power action is scheduled."""
     if isinstance(backend, Jacobi) and backend._supports_reduced_map(frequency_map):
         distribution = backend._validate_parameters(distribution, frequency_map)
+    if isinstance(backend, CorrectedToeplitz):
+        backend = backend.geometry
     if isinstance(backend, Banded):
         probabilities = Transition(backend, frequency_map).probabilities
         distribution = backend._check_local(distribution, probabilities)
@@ -143,19 +145,29 @@ def _prepare_jacobi(
     )
 
 
+@_prepare_epoch.register(CorrectedToeplitz)
 @_prepare_epoch.register(Banded)
-def _prepare_banded(
+def _prepare_grouped(
     backend, frequency_map, generations, segregating, source, augmented
 ):
     """Group counts once, power H.T, then apply the final representative rows."""
-    rows = backend._sample_rows(Transition(backend, frequency_map).probabilities)
-    groups = backend.representatives.size
+    probabilities = Transition(backend, frequency_map).probabilities
+    geometry = backend.geometry if isinstance(backend, CorrectedToeplitz) else backend
+    if isinstance(backend, CorrectedToeplitz) and backend.plan is not None:
+        count_rows = backend._bind(geometry._check_local(probabilities, probabilities))
+        decode_counts = count_rows.decode
+        hybrid = count_rows.hybrid
+    else:
+        rows = geometry._sample_rows(probabilities)
+        decode_counts = partial(geometry._decode, rows)
+        hybrid = geometry.hybrid_plan.assemble(rows) if generations > 1 else None
+    groups = geometry.representatives.size
 
     def encode(mass):
-        return backend._encode(jnp.pad(mass, (1, 1)) if segregating else mass)
+        return geometry._encode(jnp.pad(mass, (1, 1)) if segregating else mass)
 
     def decode(state):
-        mass = backend._decode(rows, state)
+        mass = decode_counts(state)
         return mass[1:-1] if segregating else mass
 
     # A prepared problem can leave the transformation that assembled its rows.
@@ -174,7 +186,7 @@ def _prepare_banded(
             identity, input_map, 0, output_map, source, False, jnp.asarray(1.0)
         )
 
-    hybrid = backend.hybrid_plan.assemble(rows)
+    assert hybrid is not None
     encoded_source = encode(source) if augmented else None
 
     def advance(state):

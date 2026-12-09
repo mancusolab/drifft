@@ -16,6 +16,7 @@ distribution.
 | [`NUFFT`](../api/backends.md#drifft.NUFFT) | When retained FFT geometry is too large; trades storage for computation. |
 | [`Jacobi`](../api/backends.md#drifft.Jacobi) | For reduced-state evolution with Krylov across long constant-size intervals. |
 | [`Banded`](../api/backends.md#drifft.Banded) | Experimental fixed-group evolution for local frequency maps, with compact reduced Sequential and PolynomialKrylov powers. |
+| [`CorrectedToeplitz`](../api/backends.md#drifft.CorrectedToeplitz) | Experimental corrected angular convolutions on the Banded groups. Compare orders on the same geometry. |
 | [`Dense`](../api/backends.md#drifft.Dense) | As an independent binomial reference for small populations. |
 
 For one generation, pass a backend instance to [`Transition`](../api/transitions.md#drifft.Transition):
@@ -105,7 +106,7 @@ input-dependent projections do not provide the matched transpose required by
 `model.expect()`.
 
 RationalKrylov also accepts FFT, NUFFT, and Dense, using shifted solves in
-population coordinates. Banded supports Sequential and PolynomialKrylov. Neither Krylov method guarantees a speedup
+population coordinates. Banded and CorrectedToeplitz support Sequential and PolynomialKrylov. Neither Krylov method guarantees a speedup
 or falls back to Sequential on failure. See the [method API](../api/methods.md)
 for controls and the [Schiffels–Durbin example](../examples/schiffels_durbin.md)
 for a larger Jacobi/RationalKrylov calculation.

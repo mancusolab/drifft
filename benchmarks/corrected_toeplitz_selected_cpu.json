@@ -1,0 +1,141 @@
+{
+  "jax": "0.12.0.1",
+  "platform": "macOS-26.4.1-arm64-arm-64bit",
+  "device": "cpu:0",
+  "precision": "float64",
+  "corner_size": 128,
+  "resolution": 0.5,
+  "selection": 0.05,
+  "max_shift_sd": 4.0,
+  "all_rows": true,
+  "repeats": 3,
+  "steps": 100,
+  "runs": [
+    {
+      "backend": "Banded",
+      "order": null,
+      "gene_copies": 64000,
+      "groups": 1755,
+      "geometry_seconds": 0.011616750154644251,
+      "first_prepare_seconds": 0.41614854196086526,
+      "warm_prepare_seconds": 0.0498472498729825,
+      "operator_array_bytes": 909312,
+      "core_rows_checked": 1499,
+      "max_row_l1": 7.834372759191637e-12,
+      "max_core_row_l1": 7.834372759191637e-12,
+      "min_coefficient": 0.0,
+      "worst_core_pmf_source": 28780,
+      "max_core_cdf_l1": 7.83434494628737e-12,
+      "worst_core_cdf_source": 28780,
+      "decimal_core_l1_at_worst_cdf_source": 7.834374628855135e-12,
+      "warm_forward_actions": {
+        "1": {
+          "compile_seconds": 0.1112281670793891,
+          "warm_median_seconds": 0.00020358292385935783,
+          "warm_seconds": [
+            0.00024191709235310555,
+            0.0001977500505745411,
+            0.00020358292385935783
+          ]
+        },
+        "100": {
+          "compile_seconds": 0.19160254206508398,
+          "warm_median_seconds": 0.014323167037218809,
+          "warm_seconds": [
+            0.011834916193038225,
+            0.014323167037218809,
+            0.017173083033412695
+          ]
+        }
+      },
+      "mixture_l1_vs_banded": {
+        "1": 0.0,
+        "100": 0.0
+      }
+    },
+    {
+      "backend": "CorrectedToeplitz",
+      "order": 8,
+      "gene_copies": 64000,
+      "groups": 1755,
+      "geometry_seconds": 0.06038750009611249,
+      "first_prepare_seconds": 0.40862974990159273,
+      "warm_prepare_seconds": 0.011375916190445423,
+      "operator_array_bytes": 1778595,
+      "core_rows_checked": 1499,
+      "max_row_l1": 4.9576029958964e-09,
+      "max_core_row_l1": 4.957602995894306e-09,
+      "min_coefficient": -1.666564559582229e-16,
+      "worst_core_pmf_source": 63792,
+      "max_core_cdf_l1": 4.957629702868052e-09,
+      "worst_core_cdf_source": 63792,
+      "decimal_core_l1_at_worst_cdf_source": 4.957603027382325e-09,
+      "warm_forward_actions": {
+        "1": {
+          "compile_seconds": 0.2514233752153814,
+          "warm_median_seconds": 0.0009743329137563705,
+          "warm_seconds": [
+            0.0009743329137563705,
+            0.0009550829418003559,
+            0.0013022087514400482
+          ]
+        },
+        "100": {
+          "compile_seconds": 0.2635367503389716,
+          "warm_median_seconds": 0.06467512529343367,
+          "warm_seconds": [
+            0.08660729182884097,
+            0.06467512529343367,
+            0.06424625031650066
+          ]
+        }
+      },
+      "mixture_l1_vs_banded": {
+        "1": 1.2657477344214406e-11,
+        "100": 4.868496653658515e-11
+      }
+    },
+    {
+      "backend": "CorrectedToeplitz",
+      "order": 12,
+      "gene_copies": 64000,
+      "groups": 1755,
+      "geometry_seconds": 0.10330716567113996,
+      "first_prepare_seconds": 0.513998624868691,
+      "warm_prepare_seconds": 0.012794584035873413,
+      "operator_array_bytes": 3343875,
+      "core_rows_checked": 1499,
+      "max_row_l1": 8.678180285718739e-13,
+      "max_core_row_l1": 8.678180264788897e-13,
+      "min_coefficient": -1.664853304488826e-16,
+      "worst_core_pmf_source": 63792,
+      "max_core_cdf_l1": 3.561893725667423e-12,
+      "worst_core_cdf_source": 18635,
+      "decimal_core_l1_at_worst_cdf_source": 3.28835893614576e-14,
+      "warm_forward_actions": {
+        "1": {
+          "compile_seconds": 0.2147654159925878,
+          "warm_median_seconds": 0.0014585829339921474,
+          "warm_seconds": [
+            0.0014585829339921474,
+            0.0014827917329967022,
+            0.0013452079147100449
+          ]
+        },
+        "100": {
+          "compile_seconds": 0.22984812501817942,
+          "warm_median_seconds": 0.31022779224440455,
+          "warm_seconds": [
+            0.3588683754205704,
+            0.31022779224440455,
+            0.30844412464648485
+          ]
+        }
+      },
+      "mixture_l1_vs_banded": {
+        "1": 2.2209011939341907e-12,
+        "100": 9.109727830750296e-12
+      }
+    }
+  ]
+}

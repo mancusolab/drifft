@@ -128,7 +128,7 @@ def representation(size, settings, generations, selection, repeats):
         "generations": generations,
         "pure_band_plan_seconds": pure_planning,
         "pure_band_bytes": storage_bytes(pure),
-        "pure_band_shape": list(pure.core_band.shape),
+        "pure_band_shape": list(pure.core.coefficients.shape),
         "pure_band_l1_difference": pure_errors,
         "geometry_seconds": geometry_seconds,
         "geometry_bytes": storage_bytes(backend),
@@ -141,7 +141,7 @@ def representation(size, settings, generations, selection, repeats):
             for x in jax.tree.leaves(hybrid)
             if isinstance(x, jax.Array) and jnp.issubdtype(x.dtype, jnp.floating)
         ),
-        "core_band_shape": list(hybrid.core_band.shape),
+        "core_band_shape": list(hybrid.core.coefficients.shape),
         "corner_shapes": [
             list(hybrid.lower_corner.shape),
             list(hybrid.upper_corner.shape),

@@ -40,10 +40,10 @@ def _groups(copies, corner, resolution):
     return membership.astype(np.int32), representatives.astype(np.int32)
 
 
-def _windows(copies, representatives, tolerance):
+def _windows(copies, representatives, tolerance, max_shift_sd):
     """Bound both omitted tails throughout each representative's local q interval."""
     p = representatives.astype(float) / copies
-    radius = (2 + 2 * np.sqrt(copies * p * (1 - p))) / copies
+    radius = max_shift_sd * (1 + np.sqrt(copies * p * (1 - p))) / copies
     lower = np.maximum(0.0, p - radius)
     upper = np.minimum(1.0, p + radius)
     # Quantiles select initial candidates. Survival functions then check the
@@ -107,6 +107,7 @@ class Banded(AbstractTransitionBackend):
     corner_size: int = eqx.field(static=True)
     resolution: float = eqx.field(static=True)
     tail_tol: float = eqx.field(static=True)
+    max_shift_sd: float = eqx.field(static=True)
     window_width: int = eqx.field(static=True)
     representatives: jax.Array
     hybrid_plan: HybridPlan
@@ -121,6 +122,7 @@ class Banded(AbstractTransitionBackend):
         corner_size: int = 128,
         resolution: float = 0.5,
         tail_tol: float = 1e-12,
+        max_shift_sd: float = 2.0,
     ):
         """Prepare count groups and support outside JIT, with JAX x64 enabled.
 
@@ -129,6 +131,9 @@ class Banded(AbstractTransitionBackend):
         alone). Positive `resolution` gives angular spacing resolution/sqrt(M)
         for M gene copies. Smaller values refine the interior. `tail_tol` is
         strictly between zero and one. Retained weights are unnormalized.
+        `max_shift_sd` multiplies the neutral binomial standard deviation plus one
+        count to set the allowed mean displacement. The extra count provides
+        room for mutation at either endpoint. Larger values widen the windows.
         """
         if isinstance(pop_size, bool) or not isinstance(pop_size, int) or pop_size < 1:
             raise ValueError("pop_size must be a Python integer >= 1")
@@ -142,6 +147,8 @@ class Banded(AbstractTransitionBackend):
             raise ValueError("resolution must be finite and positive")
         if not 0 < tail_tol < 1:
             raise ValueError("tail_tol must be in (0, 1)")
+        if not math.isfinite(max_shift_sd) or max_shift_sd < 0:
+            raise ValueError("max_shift_sd must be finite and nonnegative")
         if not jax.config.x64_enabled:
             raise ValueError("Banded requires jax_enable_x64=True")
         copies = 2 * pop_size
@@ -149,8 +156,11 @@ class Banded(AbstractTransitionBackend):
         self.corner_size = min(corner_size, pop_size)
         self.resolution = float(resolution)
         self.tail_tol = float(tail_tol)
+        self.max_shift_sd = float(max_shift_sd)
         membership, reps = _groups(copies, self.corner_size, self.resolution)
-        lower, upper, begin, end = _windows(copies, reps, self.tail_tol)
+        lower, upper, begin, end = _windows(
+            copies, reps, self.tail_tol, self.max_shift_sd
+        )
         self.hybrid_plan = plan_hybrid(membership, begin, end, self.corner_size)
         self.representatives = jnp.asarray(reps)
         self._lower, self._upper = jnp.asarray(lower), jnp.asarray(upper)
@@ -186,13 +196,11 @@ class Banded(AbstractTransitionBackend):
     def _check_local(self, value, probabilities):
         """Attach the square-grid domain check to a value used by the caller."""
         if probabilities.shape != self.membership.shape:
-            raise ValueError(
-                "Banded grouped evolution requires the full square source grid"
-            )
+            raise ValueError("grouped evolution requires the full square source grid")
         return eqx.error_if(
             value,
             ~self._is_local(probabilities),
-            "Banded map outside prepared local probability domain; use FFT",
+            "frequency map outside the prepared local probability domain; use FFT",
         )
 
     def _counts(self):
@@ -251,21 +259,29 @@ class Banded(AbstractTransitionBackend):
         """Group local square probabilities; use FFT for other source queries.
 
         For representative count r and p=r/M, the supported mean displacement
-        is at most 2 + 2 sqrt(M p (1-p)) copies. Adjacent probabilities within
+        is at most max_shift_sd * (1 + sqrt(M p (1-p))) copies. Adjacent probabilities within
         a group may differ by at most 2/M. Explicit queries outside this domain
         and rectangular source grids use FFT. The inherited forward action
         transposes the chosen representation.
         """
-        probabilities = jnp.asarray(probabilities, dtype=jnp.float64)
-        values = jnp.asarray(values, dtype=jnp.float64)
-        if probabilities.ndim != 1 or values.shape != self.membership.shape:
-            raise ValueError(
-                "expect requires a probability vector and 2 * pop_size + 1 destination values"
-            )
-        if probabilities.shape != self.membership.shape:
-            return _fft_expect(self.pop_size, probabilities, values)
-        return jax.lax.cond(
-            self._is_local(probabilities),
-            lambda: self._row_expect(self._rows(probabilities), values),
-            lambda: _fft_expect(self.pop_size, probabilities, values),
+        return _expect_queries(self, self._local_expect, probabilities, values)
+
+    def _local_expect(self, probabilities, values):
+        return self._row_expect(self._rows(probabilities), values)
+
+
+def _expect_queries(geometry, local_expect, probabilities, values):
+    """Use the backend's grouped model for local square queries and FFT elsewhere."""
+    probabilities = jnp.asarray(probabilities, dtype=jnp.float64)
+    values = jnp.asarray(values, dtype=jnp.float64)
+    if probabilities.ndim != 1 or values.shape != geometry.membership.shape:
+        raise ValueError(
+            "expect requires a probability vector and 2 * pop_size + 1 destination values"
         )
+    if probabilities.shape != geometry.membership.shape:
+        return _fft_expect(geometry.pop_size, probabilities, values)
+    return jax.lax.cond(
+        geometry._is_local(probabilities),
+        lambda: local_expect(probabilities, values),
+        lambda: _fft_expect(geometry.pop_size, probabilities, values),
+    )

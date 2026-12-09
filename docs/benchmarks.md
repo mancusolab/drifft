@@ -84,6 +84,22 @@ sweeps grouping resolution, corner size, and tail tolerance. See
 `benchmarks/BANDED.md` in the checkout for reproduction commands, measured
 results, and links to the individual timing samples.
 
+## Corrected Toeplitz core
+
+Run the same grouped hold with the stored band and the corrected convolution
+backend using the following command from the repository root.
+
+```sh
+uv run python benchmarks/compare_toeplitz.py --copies 6000 64000 --orders 4 8
+```
+
+The script times synchronized applications of the prepared reduced operators.
+It records setup cost, retained operator array bytes, and agreement with
+grouped binomial probabilities from a mode-centered PMF recurrence and SciPy
+CDF differences. Use `--all-rows` to check every interior source. Add
+`--selection 0.05 --max-shift-sd 4` for the selected example. The full CPU
+results and reproduction commands are in `benchmarks/CORRECTED_TOEPLITZ.md`.
+
 ## FFT numerical validation
 
 `drifft.FFT` uses separate convolution and interpolation grids in production.

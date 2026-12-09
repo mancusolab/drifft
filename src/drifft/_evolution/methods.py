@@ -39,7 +39,7 @@ import jax
 import jax.numpy as jnp
 import lineax as lx
 
-from .._backend import AbstractTransitionBackend, Banded, Jacobi
+from .._backend import AbstractTransitionBackend, Banded, CorrectedToeplitz, Jacobi
 from .._frequency import AbstractFrequencyMap
 from .autodiff import _cached_power_action, _frechet_action, _power_action
 from .operators import _numerical_operator, _operator_pushforward
@@ -411,9 +411,9 @@ class AbstractKrylovMethod(AbstractEpochMethod):
         value checks are deferred to preparation, including for zero generations.
         """
         validate_representation(backend, frequency_map, method_name=type(self).__name__)
-        if isinstance(backend, Banded) and not self._polynomial:
+        if isinstance(backend, (Banded, CorrectedToeplitz)) and not self._polynomial:
             raise TypeError(
-                "Banded supports Sequential and PolynomialKrylov; structured shifted solves are unavailable"
+                f"{type(backend).__name__} supports Sequential and PolynomialKrylov; structured shifted solves are unavailable"
             )
         if isinstance(backend, Jacobi):
             backend._validate_reduced_map(frequency_map)
@@ -544,7 +544,7 @@ class RationalKrylov(AbstractKrylovMethod):
     slow, near-stationary dynamics with fewer basis vectors, reducing the cost
     of long intervals when the savings outweigh the shifted-solve cost.
     [`Jacobi`][drifft.Jacobi] uses a reusable dense LU factorization for shifted solves;
-    Banded holds are unsupported. Other backends use unpreconditioned Lineax GMRES.
+    Banded and CorrectedToeplitz holds are unsupported. Other backends use unpreconditioned Lineax GMRES.
     Inner failures are reported as `linear_solve_failed`, independently of
     the outer power tolerances.
 

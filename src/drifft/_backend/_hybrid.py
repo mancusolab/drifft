@@ -1,7 +1,7 @@
 """Plan and apply dense boundary blocks and a row-dependent interior band."""
 
 # pattern: Functional Core
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 import equinox as eqx
 import jax
@@ -18,45 +18,58 @@ class _Block(NamedTuple):
     width: int
 
 
-class Hybrid(eqx.Module):
-    """Condensed expectation operator with its matched forward action."""
+class _Core(Protocol):
+    """Linear action on interior groups."""
 
-    lower_corner: jax.Array
-    upper_corner: jax.Array
-    core_band: jax.Array
-    interfaces: tuple[jax.Array, ...]
-    blocks: tuple[_Block, ...] = eqx.field(static=True)
+    def expect(self, values: jax.Array) -> jax.Array: ...
+    def advance(self, mass: jax.Array) -> jax.Array: ...
+
+
+class _Band(eqx.Module):
+    """Padded row windows with implicit destination indices."""
+
+    coefficients: jax.Array
     starts: jax.Array
     incoming: jax.Array
     incoming_width: int = eqx.field(static=True)
 
-    def _expect_core(self, values):
+    def expect(self, values):
         """Gather destination values in the stored column window of each row."""
-        cols = self.starts[:, None] + jnp.arange(self.core_band.shape[1])
-        return jnp.sum(self.core_band * values[cols], axis=1)
+        cols = self.starts[:, None] + jnp.arange(self.coefficients.shape[1])
+        return jnp.sum(self.coefficients * values[cols], axis=1)
 
-    def _advance_core(self, mass):
+    def advance(self, mass):
         """Accumulate each destination's mass from its incident band entries."""
-        size, width = self.core_band.shape
+        size, width = self.coefficients.shape
         if width == 0:
             return jnp.zeros_like(mass)
         if self.incoming_width > 2 * width:
             # Widely separated source rows make a gather per destination costly.
             cols = self.starts[:, None] + jnp.arange(width)
-            return jnp.zeros_like(mass).at[cols].add(self.core_band * mass[:, None])
+            return jnp.zeros_like(mass).at[cols].add(self.coefficients * mass[:, None])
 
         rows = self.incoming[:, None] + jnp.arange(self.incoming_width)
         safe_rows = jnp.minimum(rows, size - 1)
         slots = jnp.arange(size)[:, None] - self.starts[safe_rows]
         valid = (rows < size) & (slots >= 0) & (slots < width)
-        weights = self.core_band[safe_rows, jnp.clip(slots, 0, width - 1)]
+        weights = self.coefficients[safe_rows, jnp.clip(slots, 0, width - 1)]
         return jnp.sum(jnp.where(valid, weights * mass[safe_rows], 0), axis=1)
+
+
+class Hybrid(eqx.Module):
+    """Condensed expectation operator with its matched forward action."""
+
+    lower_corner: jax.Array
+    upper_corner: jax.Array
+    core: _Core
+    interfaces: tuple[jax.Array, ...]
+    blocks: tuple[_Block, ...] = eqx.field(static=True)
 
     def _apply(self, vector, transpose):
         corner = self.lower_corner.shape[0]
-        upper = corner + self.core_band.shape[0]
+        upper = vector.size - corner
         core = vector[corner:upper]
-        core_out = self._advance_core(core) if transpose else self._expect_core(core)
+        core_out = self.core.advance(core) if transpose else self.core.expect(core)
         left = self.lower_corner.T if transpose else self.lower_corner
         right = self.upper_corner.T if transpose else self.upper_corner
         out = jnp.concatenate(
@@ -93,40 +106,42 @@ class HybridPlan(eqx.Module):
     corner: int = eqx.field(static=True)
     blocks: tuple[_Block, ...] = eqx.field(static=True)
 
-    def assemble(self, rows: jax.Array) -> Hybrid:
-        """Sum binomial count probabilities directly into their retained blocks."""
+    def aggregate(self, rows, row_indices, starts, width):
+        """Accumulate selected PMF rows directly into consecutive group columns."""
+        counts = self.begin[row_indices, None] + jnp.arange(rows.shape[1])
+        groups = self.membership[jnp.minimum(counts, self.membership.size - 1)]
+        slots = groups - starts
+        valid = (counts <= self.end[row_indices, None]) & (slots >= 0)
+        slots = jnp.where(valid, slots, width)
+        target = jnp.zeros((counts.shape[0], width), dtype=rows.dtype)
+        return target.at[jnp.arange(counts.shape[0])[:, None], slots].add(
+            rows[row_indices], mode="drop"
+        )
+
+    def assemble(self, rows: jax.Array, core_operator: _Core | None = None) -> Hybrid:
+        """Prepare exact boundary blocks and the requested interior operator."""
 
         def aggregate(row, height, starts, width):
-            if width == 0 or height == 0:
-                return jnp.zeros((height, width), dtype=rows.dtype)
-            row_slice = slice(row, row + height)
-            counts = self.begin[row_slice, None] + jnp.arange(rows.shape[1])
-            groups = self.membership[jnp.minimum(counts, self.membership.size - 1)]
-            slots = groups - starts
-            valid = (counts <= self.end[row_slice, None]) & (slots >= 0)
-            # Off-block or padded entries are dropped by the scatter.
-            slots = jnp.where(valid, slots, width)
-            target = jnp.zeros((height, width), dtype=rows.dtype)
-            return target.at[jnp.arange(height)[:, None], slots].add(
-                rows[row_slice], mode="drop"
-            )
+            return self.aggregate(rows, slice(row, row + height), starts, width)
 
         core = self.starts.size
         corner = self.corner
         upper = corner + core
+        if core_operator is None:
+            core_operator = _Band(
+                aggregate(corner, core, corner + self.starts[:, None], self.band_width),
+                self.starts,
+                self.incoming,
+                self.incoming_width,
+            )
         return Hybrid(
             lower_corner=aggregate(0, corner, 0, corner),
             upper_corner=aggregate(upper, corner, upper, corner),
-            core_band=aggregate(
-                corner, core, corner + self.starts[:, None], self.band_width
-            ),
+            core=core_operator,
             interfaces=tuple(
                 aggregate(b.row, b.height, b.col, b.width) for b in self.blocks
             ),
             blocks=self.blocks,
-            starts=self.starts,
-            incoming=self.incoming,
-            incoming_width=self.incoming_width,
         )
 
 
