@@ -1,4 +1,6 @@
-# Hybrid dense–banded Wright–Fisher measurements
+# Hard-assignment baseline measurements
+
+These results use the former hard-assignment Banded implementation. The public backend now uses local Chebyshev projection.
 
 ## Same condensed operator
 

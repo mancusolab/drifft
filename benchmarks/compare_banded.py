@@ -17,6 +17,7 @@ import numpy as np
 from scipy.stats import binom
 
 import drifft
+from drifft._backend._hard_banded import HardBanded
 from drifft._backend._hybrid import plan_hybrid
 
 
@@ -62,6 +63,16 @@ def dense_condensed(begin, membership, rows):
     )
 
 
+def note_mass(copies):
+    """Four equally weighted starts used in the projection experiment."""
+    if copies < 108 or copies % 2:
+        raise ValueError(
+            "the four-point fixture requires an even count of at least 108"
+        )
+    sites = [37, round(copies * 0.1645), round(copies * 0.5002), copies - 107]
+    return jnp.zeros(copies + 1).at[jnp.array(sites)].add(0.25)
+
+
 def initial_mass(size):
     """Mix rare and common delta starts with a broad uniform component."""
     mass = jnp.full(size + 1, 0.2 / (size + 1))
@@ -71,7 +82,7 @@ def initial_mass(size):
 def representation(size, settings, generations, selection, repeats):
     """Compare mass actions, including projection, assembly and reconstruction."""
     start = time.perf_counter()
-    backend = drifft.Banded(size // 2, **settings)
+    backend = HardBanded(size // 2, **settings)
     jax.block_until_ready(backend)
     geometry_seconds = time.perf_counter() - start
     mass = initial_mass(size)
@@ -175,12 +186,12 @@ def compare(size, settings, generations, selection, repeats, target, refine):
     constructors = {
         "FFT": lambda: drifft.FFT(size // 2),
         "Jacobi": lambda: drifft.Jacobi(size // 2),
-        "Banded": partial(drifft.Banded, size // 2, **settings),
+        "Banded": partial(HardBanded, size // 2, **settings),
     }
     if size > 2 * settings["corner_size"]:
         for resolution in refine:
             constructors[f"Banded (eta={resolution})"] = partial(
-                drifft.Banded, size // 2, **(settings | {"resolution": resolution})
+                HardBanded, size // 2, **(settings | {"resolution": resolution})
             )
     for name, constructor in constructors.items():
         start = time.perf_counter()
@@ -231,7 +242,7 @@ def sweep(size, settings, generations, selection):
     exact = {t: starts @ np.linalg.matrix_power(matrix, t) for t in generations}
     reports = []
     for config in settings:
-        backend = drifft.Banded(size // 2, **config)
+        backend = HardBanded(size // 2, **config)
         ids = np.asarray(backend.membership)
         reps = np.asarray(backend.representatives)
         lost = binom.cdf(np.asarray(backend.begin) - 1, size, q[reps]) + binom.sf(
@@ -294,6 +305,7 @@ def main():
         default=[],
         help="additional Banded resolutions for end-to-end comparisons",
     )
+    parser.add_argument("--max-shift-sd", type=float, default=2.0)
     parser.add_argument("--tail", type=float, default=1e-10)
     parser.add_argument("--selection", type=float, default=0.0)
     parser.add_argument("--repeats", type=int, default=5)
@@ -347,6 +359,7 @@ def main():
             corner_size=min(corner, size // 2),
             resolution=args.resolution,
             tail_tol=args.tail,
+            max_shift_sd=args.max_shift_sd,
         )
         if args.mode == "sweep":
             configs = [

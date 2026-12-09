@@ -1,7 +1,7 @@
 """Plan and apply dense boundary blocks and a row-dependent interior band."""
 
 # pattern: Functional Core
-from typing import NamedTuple, Protocol
+from typing import NamedTuple
 
 import equinox as eqx
 import jax
@@ -16,13 +16,6 @@ class _Block(NamedTuple):
     col: int
     height: int
     width: int
-
-
-class _Core(Protocol):
-    """Linear action on interior groups."""
-
-    def expect(self, values: jax.Array) -> jax.Array: ...
-    def advance(self, mass: jax.Array) -> jax.Array: ...
 
 
 class _Band(eqx.Module):
@@ -61,7 +54,7 @@ class Hybrid(eqx.Module):
 
     lower_corner: jax.Array
     upper_corner: jax.Array
-    core: _Core
+    core: _Band
     interfaces: tuple[jax.Array, ...]
     blocks: tuple[_Block, ...] = eqx.field(static=True)
 
@@ -118,22 +111,25 @@ class HybridPlan(eqx.Module):
             rows[row_indices], mode="drop"
         )
 
-    def assemble(self, rows: jax.Array, core_operator: _Core | None = None) -> Hybrid:
-        """Prepare exact boundary blocks and the requested interior operator."""
+    def assemble(self, rows: jax.Array) -> Hybrid:
+        """Assemble a hybrid operator for one-hot membership."""
 
         def aggregate(row, height, starts, width):
             return self.aggregate(rows, slice(row, row + height), starts, width)
 
+        return self.pack(aggregate)
+
+    def pack(self, aggregate) -> Hybrid:
+        """Fill all planned blocks from a row-window coefficient evaluator."""
         core = self.starts.size
         corner = self.corner
         upper = corner + core
-        if core_operator is None:
-            core_operator = _Band(
-                aggregate(corner, core, corner + self.starts[:, None], self.band_width),
-                self.starts,
-                self.incoming,
-                self.incoming_width,
-            )
+        core_operator = _Band(
+            aggregate(corner, core, corner + self.starts[:, None], self.band_width),
+            self.starts,
+            self.incoming,
+            self.incoming_width,
+        )
         return Hybrid(
             lower_corner=aggregate(0, corner, 0, corner),
             upper_corner=aggregate(upper, corner, upper, corner),
@@ -149,9 +145,15 @@ def plan_hybrid(
     membership: np.ndarray, begin: np.ndarray, end: np.ndarray, corner: int
 ) -> HybridPlan:
     """Plan group-space storage from ordered membership and inclusive count windows."""
+    return plan_windows(
+        membership, begin, end, corner, membership[begin], membership[end]
+    )
+
+
+def plan_windows(membership, begin, end, corner, first, last):
+    """Plan compact blocks from inclusive reduced-column envelopes."""
     length = begin.size
     upper = length - corner
-    first, last = membership[begin], membership[end]
     regions = ((0, corner), (corner, upper), (upper, length))
     blocks = []
     for row, stop in regions:

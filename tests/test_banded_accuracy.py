@@ -7,6 +7,7 @@ import pytest
 from scipy.stats import binom
 
 import drifft
+from drifft._backend._hard_banded import HardBanded
 
 jax.config.update("jax_enable_x64", True)
 
@@ -26,7 +27,7 @@ def test_neutral_group_moments_and_refinement():
     )
 
     def compare(corner, resolution):
-        backend = drifft.Banded(copies // 2, corner_size=corner, resolution=resolution)
+        backend = HardBanded(copies // 2, corner_size=corner, resolution=resolution)
         actual = jax.vmap(drifft.Transition(backend, drifft.Neutral()).expect)(
             statistic
         )
@@ -50,7 +51,7 @@ def test_unconditional_tail_loss_matches_scipy_and_decreases_with_tolerance():
     counts = np.arange(copies + 1)
     errors = []
     for tolerance in (0.1, 1e-5, 1e-11):
-        backend = drifft.Banded(
+        backend = HardBanded(
             copies // 2, corner_size=4, resolution=1.3, tail_tol=tolerance
         )
         reps = np.asarray(backend.representatives)
@@ -73,7 +74,7 @@ def test_unconditional_tail_loss_matches_scipy_and_decreases_with_tolerance():
 def test_neutral_reduced_powers_match_fixed_representative_process(generations):
     """Check mass, positivity, endpoints, and nonrepresentative starts over long holds."""
     copies = 48
-    backend = drifft.Banded(copies // 2, corner_size=3, resolution=1.5)
+    backend = HardBanded(copies // 2, corner_size=3, resolution=1.5)
     counts = np.arange(copies + 1)
     start = np.stack(
         (counts == 1, counts == copies // 3, (counts + 1) / sum(counts + 1))
@@ -103,7 +104,7 @@ def test_larger_binomial_mixture_against_fft_and_jacobi():
     counts = jnp.arange(copies + 1)
     starts = jnp.stack((counts == 1, counts == 356, (1 + counts) / jnp.sum(1 + counts)))
     neutral = drifft.Neutral()
-    backend = drifft.Banded(copies // 2, corner_size=16, resolution=0.8)
+    backend = HardBanded(copies // 2, corner_size=16, resolution=0.8)
     actual = jax.vmap(drifft.Transition(backend, neutral).advance)(starts)
     # The only change to the exact neutral law before tail truncation is moving
     # the parental starting mass to its group's fixed representative.

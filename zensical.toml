@@ -38,7 +38,6 @@ nav = [
             { "FFT" = "methods/fft.md" },
             { "NUFFT" = "methods/nufft.md" },
             { "Jacobi" = "methods/jacobi.md" },
-            { "Corrected Toeplitz" = "methods/corrected_toeplitz.md" },
             { "Krylov methods" = "methods/jacobi_krylov.md" },
             { "Sampling" = "methods/hypergeometric.md" },
         ] },

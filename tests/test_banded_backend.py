@@ -10,6 +10,7 @@ import pytest
 from scipy.stats import binom
 
 import drifft
+from drifft._backend._hard_banded import HardBanded
 
 jax.config.update("jax_enable_x64", True)
 
@@ -31,7 +32,7 @@ def _represented(backend, frequency_map):
 @pytest.mark.parametrize("segregating", [True, False])
 def test_reduced_epoch_and_affine_sources(segregating):
     """Match iterated population-space dynamics, including killed endpoint paths."""
-    backend = drifft.Banded(16, corner_size=2, resolution=1.8)
+    backend = HardBanded(16, corner_size=2, resolution=1.8)
     mapping = drifft.Mutation(0.015, 0.01)
     matrix = _represented(backend, mapping)
     transition = drifft.Transition(backend, mapping)
@@ -77,7 +78,7 @@ def test_reduced_epoch_and_affine_sources(segregating):
 )
 def test_epoch_derivative_against_differentiated_representative_rows(method):
     """Differentiate selected and mutated powers against an independent dense model."""
-    backend = drifft.Banded(9, corner_size=2, resolution=2)
+    backend = HardBanded(9, corner_size=2, resolution=2)
     n = 18
     grid = jnp.arange(n + 1) / n
     mass = jnp.linspace(0.1, 0.6, n + 1)
@@ -114,7 +115,7 @@ def test_epoch_derivative_against_differentiated_representative_rows(method):
 def test_history_boundary_and_source_duality():
     """Check chronological size changes and both orientations of an affine history."""
     geometry = drifft.Demography([8, 5], [4]).prepare(
-        backend_factory=lambda size: drifft.Banded(size, corner_size=2, resolution=2)
+        backend_factory=lambda size: HardBanded(size, corner_size=2, resolution=2)
     )
     mapping = drifft.Mutation(0.02, 0.01)
     model = drifft.DemographicTransition(geometry, mapping)
@@ -140,7 +141,7 @@ def test_history_boundary_and_source_duality():
 
 def test_nonlocal_probabilities_and_unsupported_holds():
     """Use full-grid FFT for arbitrary queries and reject nonlocal grouped models."""
-    backend = drifft.Banded(12, corner_size=2, resolution=2)
+    backend = HardBanded(12, corner_size=2, resolution=2)
     transition = drifft.Transition(backend, drifft.Neutral())
     values = jnp.sin(jnp.arange(25))
     # Local explicit rows have the same representation as a bound map.
@@ -177,7 +178,7 @@ def test_nonlocal_probabilities_and_unsupported_holds():
 
 def test_prepared_problem_reuse_across_jit_boundary():
     """Reuse traced preparation for different inputs outside the assembling transform."""
-    backend = drifft.Banded(8, corner_size=2)
+    backend = HardBanded(8, corner_size=2)
     method = drifft.Sequential()
     prepare = eqx.filter_jit(
         lambda mutation: drifft.prepare_epoch(
@@ -214,12 +215,12 @@ def test_prepared_problem_reuse_across_jit_boundary():
 def test_invalid_geometry(options):
     """Reject unsupported static configurations before allocating sampling windows."""
     with pytest.raises(ValueError):
-        drifft.Banded(**({"pop_size": 1} | options))
+        HardBanded(**({"pop_size": 1} | options))
 
 
 def test_overlapping_corners_and_endpoint_derivatives():
     """A two-copy population remains exact at both endpoints under directional mutation."""
-    backend = drifft.Banded(1, corner_size=128)
+    backend = HardBanded(1, corner_size=128)
     np.testing.assert_array_equal(backend.representatives, [0, 1, 2])
     values = jnp.array([0.2, -0.7, 0.4])
 
@@ -238,10 +239,10 @@ def test_overlapping_corners_and_endpoint_derivatives():
 def test_history_selection_and_mutation_derivatives_across_size_change():
     """Differentiate an affine grouped hold followed by rectangular FFT sampling."""
     geometry = drifft.Demography([7, 5], [4]).prepare(
-        backend_factory=lambda n: drifft.Banded(n, resolution=1.5, corner_size=2)
+        backend_factory=lambda n: HardBanded(n, resolution=1.5, corner_size=2)
     )
     backend = geometry[7]
-    assert isinstance(backend, drifft.Banded)
+    assert isinstance(backend, HardBanded)
     terminal = jnp.cos(jnp.arange(9))
     initial = jnp.arange(13) / 13
 
@@ -287,9 +288,9 @@ def test_history_selection_and_mutation_derivatives_across_size_change():
 
 def test_rectangular_queries_reuse_fft_geometry(monkeypatch):
     """Repeated direct calls reuse the FFT plan and keep query probabilities dynamic."""
-    from drifft._backend import banded
+    from drifft._backend import _count_windows as banded
 
-    backend = drifft.Banded(11)
+    backend = HardBanded(11)
     constructor = drifft.FFT
     plans = []
 

@@ -30,7 +30,8 @@ import jax
 import jax.numpy as jnp
 import lineax as lx
 
-from .._backend import AbstractTransitionBackend, Banded, CorrectedToeplitz, Jacobi
+from .._backend import AbstractTransitionBackend, Banded, Jacobi
+from .._backend._hard_banded import HardBanded
 from .._frequency import AbstractFrequencyMap
 from .._operator import Transition
 from .parameterized import _JacobiOperator
@@ -49,9 +50,7 @@ def validate_domain(backend, distribution, frequency_map):
     """Retain runtime domain checks even when no power action is scheduled."""
     if isinstance(backend, Jacobi) and backend._supports_reduced_map(frequency_map):
         distribution = backend._validate_parameters(distribution, frequency_map)
-    if isinstance(backend, CorrectedToeplitz):
-        backend = backend.geometry
-    if isinstance(backend, Banded):
+    if isinstance(backend, (Banded, HardBanded)):
         probabilities = Transition(backend, frequency_map).probabilities
         distribution = backend._check_local(distribution, probabilities)
     return distribution
@@ -145,26 +144,28 @@ def _prepare_jacobi(
     )
 
 
-@_prepare_epoch.register(CorrectedToeplitz)
+@_prepare_epoch.register(HardBanded)
 @_prepare_epoch.register(Banded)
 def _prepare_grouped(
     backend, frequency_map, generations, segregating, source, augmented
 ):
     """Group counts once, power H.T, then apply the final representative rows."""
     probabilities = Transition(backend, frequency_map).probabilities
-    geometry = backend.geometry if isinstance(backend, CorrectedToeplitz) else backend
-    if isinstance(backend, CorrectedToeplitz) and backend.plan is not None:
-        count_rows = backend._bind(geometry._check_local(probabilities, probabilities))
-        decode_counts = count_rows.decode
-        hybrid = count_rows.hybrid
+    if isinstance(backend, Banded):
+        weights, rows = backend._bind(
+            backend._check_local(probabilities, probabilities)
+        )
+        encode_counts = partial(backend._encode, weights)
+        hybrid = backend._assemble(weights, rows) if generations > 1 else None
     else:
-        rows = geometry._sample_rows(probabilities)
-        decode_counts = partial(geometry._decode, rows)
-        hybrid = geometry.hybrid_plan.assemble(rows) if generations > 1 else None
-    groups = geometry.representatives.size
+        rows = backend._sample_rows(probabilities)
+        encode_counts = backend._encode
+        hybrid = backend.hybrid_plan.assemble(rows) if generations > 1 else None
+    decode_counts = partial(backend._decode, rows)
+    groups = rows.shape[0]
 
     def encode(mass):
-        return geometry._encode(jnp.pad(mass, (1, 1)) if segregating else mass)
+        return encode_counts(jnp.pad(mass, (1, 1)) if segregating else mass)
 
     def decode(state):
         mass = decode_counts(state)

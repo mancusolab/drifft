@@ -1,6 +1,5 @@
-"""Fixed-representative binomial rows for hybrid condensed Wright–Fisher powers."""
+"""Local Chebyshev projection of binomial transition rows in offspring probability."""
 
-# pattern: Functional Core
 import math
 from typing import final
 
@@ -8,109 +7,79 @@ import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
+from scipy.special import gammaln
 from scipy.stats import binom
 
 from ._base import AbstractTransitionBackend
 from ._binomial import _binomial_weights
-from ._hybrid import HybridPlan, plan_hybrid
-from .fft import FFT
+from ._count_windows import (
+    _expect_queries,
+    _log_binomial_coefficients,
+    _probability_bounds,
+    _windows,
+)
+from ._hybrid import HybridPlan, plan_windows
 
 
-def _groups(copies, corner, resolution):
-    """Bin the interior in angular frequency, preserving singleton count boundaries."""
-    counts = np.arange(copies + 1)
-    # Below the smallest angular count spacing every count is already distinct.
-    if resolution <= 2 / math.sqrt(copies):
-        return counts.astype(np.int32), counts.astype(np.int32)
-    interior = counts[corner : copies + 1 - corner]
-    angle = np.arcsin(2 * interior / copies - 1)
-    bins = np.rint(angle * (math.sqrt(copies) / resolution))
-    group_starts = np.concatenate(
-        (
-            counts[:corner],
-            interior[np.r_[True, bins[1:] != bins[:-1]]],
-            counts[copies + 1 - corner :],
+def _interpolation_grid(lower, upper, copies, corner, resolution, order):
+    """Choose exact count nodes or an angular mesh of local Chebyshev roots."""
+    first, last = lower[corner], upper[copies - corner]
+    angles = 2 * np.arcsin(np.sqrt([first, last]))
+    span = (angles[1] - angles[0]) * math.sqrt(copies)
+    # Check the dimension before division: tiny resolutions can overflow even
+    # though the exact-count fallback needs only copies + 1 entries.
+    max_groups = (copies - 2 * corner) // order
+    if max_groups == 0 or resolution < span / max_groups:
+        return np.empty(0), np.arange(corner, copies + 1 - corner) / copies, np.empty(0)
+
+    groups = max(1, math.ceil(span / resolution))
+    edges = np.sin(np.linspace(*angles, groups + 1) / 2) ** 2
+    edges[0], edges[-1] = first, last
+    indices = np.arange(order)
+    gamma = (indices + 0.5) * np.pi / order
+    nodes = edges[:-1, None] + 0.5 * np.diff(edges)[:, None] * (1 - np.cos(gamma))
+    return edges, nodes.ravel(), (-1.0) ** indices * np.sin(gamma)
+
+
+def _sample_core_rows(copies, nodes, begin, end, width):
+    """Cache the fixed binomial windows with at most 128 temporary rows."""
+    rows = np.empty((nodes.size, width))
+    offsets = np.arange(width)
+    for start in range(0, nodes.size, 128):
+        batch = slice(start, start + 128)
+        counts = begin[batch, None] + offsets
+        rows[batch] = np.where(
+            counts <= end[batch, None], binom.pmf(counts, copies, nodes[batch, None]), 0
         )
-    )
-    group_ends = np.r_[group_starts[1:], copies + 1] - 1
-    # Break midpoint ties towards the central count, respecting reflection.
-    midpoints = group_starts + group_ends
-    representatives = (midpoints + (midpoints < copies)) // 2
-    membership = np.repeat(np.arange(group_starts.size), group_ends - group_starts + 1)
-    return membership.astype(np.int32), representatives.astype(np.int32)
-
-
-def _windows(copies, representatives, tolerance, max_shift_sd):
-    """Bound both omitted tails throughout each representative's local q interval."""
-    p = representatives.astype(float) / copies
-    radius = max_shift_sd * (1 + np.sqrt(copies * p * (1 - p))) / copies
-    lower = np.maximum(0.0, p - radius)
-    upper = np.minimum(1.0, p + radius)
-    # Quantiles select initial candidates. Survival functions then check the
-    # actual upper tails without subtracting nearly equal floating-point values.
-    guess = max(tolerance / 2, np.finfo(float).eps)
-    begin = binom.ppf(guess, copies, lower).astype(np.int32)
-    end = binom.isf(guess, copies, upper).astype(np.int32)
-    while True:
-        low = binom.cdf(begin - 1, copies, lower)
-        high = binom.sf(end, copies, upper)
-        if not (np.isfinite(low).all() and np.isfinite(high).all()):
-            raise ValueError("nonfinite binomial tail during Banded preparation")
-        left = low > tolerance / 2
-        right = high > tolerance / 2
-        if not (left.any() or right.any()):
-            break
-        begin -= left
-        end += right
-    return lower, upper, begin, end
-
-
-def _log_binomial_coefficients(copies):
-    """Compute a symmetric count-indexed log coefficient table for all windows."""
-    # Store one log binomial coefficient per count, shared across all rows.
-    k = np.arange(1, copies // 2 + 1, dtype=np.float64)
-    increments = np.log((copies - k + 1) / k)
-    # Sum short blocks independently: a single cumsum loses accuracy as its
-    # accumulator grows to O(M), especially on hosts with 64-bit longdouble.
-    left = np.zeros(copies // 2 + 1)
-    total = correction = 0.0
-    for start in range(0, copies // 2, 64):
-        block = increments[start : start + 64]
-        left[start + 1 : start + block.size + 1] = total + np.cumsum(block)
-        delta = math.fsum(block) - correction
-        updated = total + delta
-        correction = (updated - total) - delta
-        total = updated
-    return np.r_[left, left[-2::-1]]
-
-
-@jax.jit(static_argnums=0)
-def _fft_expect(pop_size, probabilities, values):
-    """Prepare the rectangular or nonlocal FFT fallback once per compiled signature."""
-    with jax.ensure_compile_time_eval():
-        backend = FFT(pop_size)
-    return backend.expect(probabilities, values)
+    return rows
 
 
 @final
 class Banded(AbstractTransitionBackend):
-    """Experimental fixed-group binomial approximation with compact reduced powers.
+    """Experimental piecewise Chebyshev projection with a compact reduced band.
 
-    Groups of neighboring counts share a binomial row evaluated at a fixed
-    representative. The first and last `corner_size` counts remain singletons.
-    The grouping approximates the source frequency even for neutral drift.
-    `tail_tol` bounds omitted probability in each representative row; neither
-    grouping error nor floating-point error is included in that budget.
+    Geometry is prepared outside JIT. Each interior source probability selects
+    one interval on a fixed angular mesh and interpolates in probability. The
+    exact corner rows and interpolation weights depend on the frequency map.
     """
 
     pop_size: int = eqx.field(static=True)
     corner_size: int = eqx.field(static=True)
     resolution: float = eqx.field(static=True)
+    nodes_per_element: int = eqx.field(static=True)
     tail_tol: float = eqx.field(static=True)
     max_shift_sd: float = eqx.field(static=True)
     window_width: int = eqx.field(static=True)
-    representatives: jax.Array
-    hybrid_plan: HybridPlan
+    element_rows: int = eqx.field(static=True)
+    element_counts: int = eqx.field(static=True)
+    log_projection_bound: float = eqx.field(static=True)
+    edges: jax.Array
+    nodes: jax.Array
+    barycentric: jax.Array
+    core_rows: jax.Array
+    plan: HybridPlan
+    row_start: jax.Array
+    count_start: jax.Array
     _lower: jax.Array
     _upper: jax.Array
     _logchoose: jax.Array
@@ -120,168 +89,239 @@ class Banded(AbstractTransitionBackend):
         pop_size: int,
         *,
         corner_size: int = 128,
-        resolution: float = 0.5,
-        tail_tol: float = 1e-12,
-        max_shift_sd: float = 2.0,
+        resolution: float = 8.0,
+        nodes_per_element: int = 32,
+        tail_tol: float = 1e-16,
+        max_shift_sd: float = 4.0,
     ):
-        """Prepare count groups and support outside JIT, with JAX x64 enabled.
+        """Plan support for local square maps with x64 enabled.
 
-        `pop_size` counts diploid individuals. `corner_size` is a positive
-        count per end, capped at `pop_size` (the middle count then stands
-        alone). Positive `resolution` gives angular spacing resolution/sqrt(M)
-        for M gene copies. Smaller values refine the interior. `tail_tol` is
-        strictly between zero and one. Retained weights are unnormalized.
-        `max_shift_sd` multiplies the neutral binomial standard deviation plus one
-        count to set the allowed mean displacement. The extra count provides
-        room for mutation at either endpoint. Larger values widen the windows.
+        resolution is angular element width times sqrt(2 * pop_size).
+        nodes_per_element is the interpolation degree plus one. tail_tol
+        bounds each retained binomial row's omitted mass. max_shift_sd bounds
+        displacement in binomial standard deviations plus one count.
         """
-        if isinstance(pop_size, bool) or not isinstance(pop_size, int) or pop_size < 1:
-            raise ValueError("pop_size must be a Python integer >= 1")
-        if (
-            isinstance(corner_size, bool)
-            or not isinstance(corner_size, int)
-            or corner_size < 1
+        for name, value in (
+            ("pop_size", pop_size),
+            ("corner_size", corner_size),
+            ("nodes_per_element", nodes_per_element),
         ):
-            raise ValueError("corner_size must be a Python integer >= 1")
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{name} must be a positive Python integer")
         if not math.isfinite(resolution) or resolution <= 0:
             raise ValueError("resolution must be finite and positive")
-        if not 0 < tail_tol < 1:
-            raise ValueError("tail_tol must be in (0, 1)")
-        if not math.isfinite(max_shift_sd) or max_shift_sd < 0:
-            raise ValueError("max_shift_sd must be finite and nonnegative")
+        if not math.isfinite(max_shift_sd) or max_shift_sd < 0 or not 0 < tail_tol < 1:
+            raise ValueError("invalid binomial support tolerance or displacement")
         if not jax.config.x64_enabled:
             raise ValueError("Banded requires jax_enable_x64=True")
-        copies = 2 * pop_size
-        self.pop_size = pop_size
-        self.corner_size = min(corner_size, pop_size)
-        self.resolution = float(resolution)
-        self.tail_tol = float(tail_tol)
+        self.pop_size, self.resolution = pop_size, float(resolution)
+        self.nodes_per_element, self.tail_tol = nodes_per_element, float(tail_tol)
         self.max_shift_sd = float(max_shift_sd)
-        membership, reps = _groups(copies, self.corner_size, self.resolution)
-        lower, upper, begin, end = _windows(
-            copies, reps, self.tail_tol, self.max_shift_sd
-        )
-        self.hybrid_plan = plan_hybrid(membership, begin, end, self.corner_size)
-        self.representatives = jnp.asarray(reps)
+        m = 2 * pop_size
+        b = self.corner_size = min(corner_size, pop_size)
+        r = nodes_per_element
+        counts = np.arange(m + 1)
+        p = counts / m
+        lower, upper = _probability_bounds(m, counts, max_shift_sd)
         self._lower, self._upper = jnp.asarray(lower), jnp.asarray(upper)
-        self.window_width = int(np.max(end - begin + 1))
-        self._logchoose = jnp.asarray(_log_binomial_coefficients(copies))
-
-    @property
-    def begin(self):
-        """First retained count in each binomial row."""
-        return self.hybrid_plan.begin
-
-    @property
-    def end(self):
-        """Last retained count in each binomial row, inclusive."""
-        return self.hybrid_plan.end
-
-    @property
-    def membership(self):
-        """Group index for each original count."""
-        return self.hybrid_plan.membership
-
-    def _is_local(self, probabilities):
-        """Test the square probability grid against fixed mean and slope limits."""
-        reps = probabilities[self.representatives]
-        same_group = self.membership[1:] == self.membership[:-1]
-        delta = jnp.abs(probabilities[1:] - probabilities[:-1])
-        return (
-            jnp.all((probabilities >= 0) & (probabilities <= 1))
-            & jnp.all((reps >= self._lower) & (reps <= self._upper))
-            & jnp.all(~same_group | (delta <= 2 / self._gene_copies))
+        edges, interior, barycentric = _interpolation_grid(
+            lower, upper, m, b, resolution, r
         )
+        self.edges = jnp.asarray(edges)
+        self.barycentric = jnp.asarray(barycentric)
+        nodes = np.r_[p[:b], interior, p[-b:]]
+        self.nodes = jnp.asarray(nodes)
+        first = np.arange(m + 1, dtype=np.int32)
+        last = first.copy()
+        if edges.size:
+            groups = edges.size - 1
 
-    def _check_local(self, value, probabilities):
-        """Attach the square-grid domain check to a value used by the caller."""
-        if probabilities.shape != self.membership.shape:
-            raise ValueError("grouped evolution requires the full square source grid")
+            def element(q):
+                return np.clip(
+                    np.searchsorted(edges, q, side="right") - 1, 0, groups - 1
+                )
+
+            first[b:-b] = b + r * element(lower[b:-b])
+            last[b:-b] = b + r * element(upper[b:-b]) + r - 1
+            first[-b:] = last[-b:] = np.arange(nodes.size - b, nodes.size)
+        # Interior interpolation nodes are fixed; only the exact count rows move.
+        if edges.size:
+            row_lower = np.r_[lower[:b], interior, lower[-b:]]
+            row_upper = np.r_[upper[:b], interior, upper[-b:]]
+        else:
+            row_lower, row_upper = lower, upper
+        begin, end = _windows(m, row_lower, row_upper, tail_tol)
+        self.plan = plan_windows(first, begin, end, b, first[begin], last[end])
+        self.window_width = int(max(end - begin + 1))
+        self._logchoose = jnp.asarray(_log_binomial_coefficients(m))
+        self.log_projection_bound = -math.inf
+        row_start, count_start, self.element_rows, self.element_counts = [], [], 0, 0
+        core_rows = np.empty((0, 0))
+        if edges.size:
+            core_rows = _sample_core_rows(
+                m, interior, begin[b:-b], end[b:-b], self.window_width
+            )
+            # Envelopes for small element-local products R[:, I_g] @ E[I_g, g].
+            columns = b + r * np.arange(edges.size - 1)
+            # The displacement envelopes are monotone across count indices.
+            # Window ends can jump at the corner/core seam, so invert their
+            # monotone envelopes to include every contributing row.
+            count_start = np.searchsorted(last, columns)
+            count_stop = np.searchsorted(first, columns + r)
+            row_start = np.searchsorted(np.maximum.accumulate(end), count_start)
+            row_stop = np.searchsorted(
+                np.minimum.accumulate(begin[::-1])[::-1], count_stop
+            )
+            self.element_counts = int(np.max(count_stop - count_start))
+            self.element_rows = int(np.max(row_stop - row_start))
+            variance = np.minimum(
+                edges[:-1] * (1 - edges[:-1]), edges[1:] * (1 - edges[1:])
+            )
+            if r <= m:
+                with np.errstate(divide="ignore"):
+                    self.log_projection_bound = float(
+                        np.max(
+                            np.log(2)
+                            + 0.5
+                            * (gammaln(m + 1) - gammaln(r + 1) - gammaln(m - r + 1))
+                            + r * np.log(np.diff(edges) / (4 * np.sqrt(variance)))
+                        )
+                    )
+        self.core_rows = jnp.asarray(core_rows)
+        self.row_start = jnp.asarray(row_start, dtype=jnp.int32)
+        self.count_start = jnp.asarray(count_start, dtype=jnp.int32)
+
+    def _is_local(self, q):
+        return jnp.all((q >= self._lower) & (q <= self._upper))
+
+    def _check_local(self, value, q):
         return eqx.error_if(
             value,
-            ~self._is_local(probabilities),
+            ~self._is_local(q),
             "frequency map outside the prepared local probability domain; use FFT",
         )
 
     def _counts(self):
-        return self.begin[:, None] + jnp.arange(self.window_width, dtype=jnp.int32)
+        return self.plan.begin[:, None] + jnp.arange(self.window_width)
 
-    def _rows(self, probabilities):
-        counts = self._counts()
-        indices = jnp.minimum(counts, self._gene_copies)
-        logchoose = self._logchoose[indices]
-        copies = self._gene_copies
-
-        def sampled(indices, logc, q):
-            """Evaluate one fixed count window at its representative probability."""
-            return _binomial_weights(copies, indices, logc, q[None])[0]
-
-        rows = jax.vmap(sampled)(
-            indices, logchoose, probabilities[self.representatives]
+    def _bind(self, q):
+        b = self.corner_size
+        begin, end = self.plan.begin, self.plan.end
+        if self.edges.size:
+            begin = jnp.concatenate((begin[:b], begin[-b:]))
+            end = jnp.concatenate((end[:b], end[-b:]))
+            boundary = jnp.concatenate((q[:b], q[-b:]))
+        else:
+            boundary = q
+        counts = begin[:, None] + jnp.arange(self.window_width)
+        k = jnp.minimum(counts, self._gene_copies)
+        rows = jax.vmap(
+            lambda i, lc, v: _binomial_weights(self._gene_copies, i, lc, v[None])[0]
+        )(k, self._logchoose[k], boundary)
+        rows = jnp.where(counts <= end[:, None], rows, 0)
+        if not self.edges.size:
+            return None, rows
+        rows = jnp.concatenate((rows[:b], self.core_rows, rows[b:]))
+        x = q[b:-b]
+        g = jnp.clip(
+            jnp.searchsorted(self.edges, x, side="right") - 1, 0, self.edges.size - 2
         )
-        return jnp.where(counts <= self.end[:, None], rows, 0.0)
+        # Distances in q differ from canonical distances by one common factor.
+        # Direct subtraction also gives an exact zero at a stored node.
+        diff = x[:, None] - self.nodes[b:-b].reshape(-1, self.nodes_per_element)[g]
+        nearest = jnp.argmin(jnp.abs(diff), axis=1)
+        hit = jnp.arange(self.nodes_per_element) == nearest[:, None]
+        # Multiply the barycentric numerator and denominator by the nearest
+        # distance. This removes its pole and preserves the derivative at a root.
+        distance = jnp.take_along_axis(diff, nearest[:, None], axis=1)
+        terms = self.barycentric * jnp.where(
+            hit, 1.0, distance / jnp.where(hit, 1.0, diff)
+        )
+        return (g, terms / jnp.sum(terms, axis=1, keepdims=True)), rows
 
-    def _sample_rows(self, probabilities):
-        """Return retained representative rows padded with zeros to a static width."""
-        probabilities = jnp.asarray(probabilities, dtype=jnp.float64)
-        return self._rows(self._check_local(probabilities, probabilities))
+    def _encode(self, weights, mass):
+        if weights is None:
+            return mass
+        b = self.corner_size
+        g, w = weights
+        core = jax.ops.segment_sum(w * mass[b:-b, None], g, self.edges.size - 1)
+        return jnp.concatenate((mass[:b], core.ravel(), mass[-b:]))
 
-    def _encode(self, mass):
-        """Sum full count-space mass into the fixed source groups."""
-        return jax.ops.segment_sum(mass, self.membership, self.representatives.size)
-
-    def _decode(self, rows, state):
-        """Distribute grouped mass back to individual counts through the last step."""
+    def _decode(self, rows, mass):
         return (
-            jnp.zeros(self.membership.shape, dtype=state.dtype)
+            jnp.zeros(self._gene_copies + 1, dtype=mass.dtype)
             .at[self._counts()]
-            .add(rows * state[:, None], mode="drop")
+            .add(rows * mass[:, None], mode="drop")
         )
 
-    def _row_expect(self, rows, values):
-        return jnp.sum(rows * values[self._counts()], axis=1)[self.membership]
+    def _assemble(self, weights, rows):
+        plan = self.plan
+        if weights is None:
+            return plan.assemble(rows)
+        g, w = weights
+        b, r = self.corner_size, self.nodes_per_element
 
-    def _grouped_expect(self, probabilities, values):
-        """Apply grouped rows on a square count grid, checking the map domain."""
-        values = jnp.asarray(values, dtype=jnp.float64)
-        if values.shape != self.membership.shape:
+        def tile(element):
+            j = self.count_start[element] + jnp.arange(self.element_counts)
+            a = jnp.minimum(
+                self.row_start[element] + jnp.arange(self.element_rows),
+                rows.shape[0] - 1,
+            )
+            k = j - b
+            active = (k >= 0) & (k < g.size) & (g[k] == element)
+            basis = jnp.where(active[:, None], w[k], 0)
+            slot = j[None, :] - plan.begin[a, None]
+            pmf = jnp.where(
+                (slot >= 0) & (slot < self.window_width),
+                rows[a[:, None], jnp.clip(slot, 0, self.window_width - 1)],
+                0,
+            )
+            return pmf @ basis
+
+        tiles = jax.lax.map(tile, jnp.arange(self.edges.size - 1))
+
+        def block(a, c):
+            # Interior columns read a local product. Corner columns select one count.
+            elem = jnp.clip((c - b) // r, 0, tiles.shape[0] - 1)
+            offset = a - self.row_start[elem]
+            projected = jnp.where(
+                (offset >= 0) & (offset < self.element_rows),
+                tiles[elem, offset, (c - b) % r],
+                0,
+            )
+            count = jnp.where(c < b, c, c + self._gene_copies + 1 - rows.shape[0])
+            slot = count - plan.begin[a]
+            corner = jnp.where(
+                (slot >= 0) & (slot < self.window_width),
+                rows[a, jnp.clip(slot, 0, self.window_width - 1)],
+                0,
+            )
+            return jnp.where((c >= b) & (c < rows.shape[0] - b), projected, corner)
+
+        def rectangle(row, height, col, width):
+            return block(row + jnp.arange(height)[:, None], col + jnp.arange(width))
+
+        return plan.pack(rectangle)
+
+    def _grouped_expect(self, q, values):
+        if values.shape != (self._gene_copies + 1,):
             raise ValueError("Banded requires 2 * pop_size + 1 destination values")
-        return self._row_expect(self._sample_rows(probabilities), values)
+        return self._local_expect(self._check_local(q, q), values)
 
-    def _grouped_advance(self, probabilities, distribution):
-        """Apply the matched transpose of grouped_expect on a square count grid."""
-        mass = jnp.asarray(distribution, dtype=jnp.float64)
-        if mass.shape != self.membership.shape:
-            raise ValueError("Banded requires 2 * pop_size + 1 source masses")
-        return self._decode(self._sample_rows(probabilities), self._encode(mass))
+    def _local_expect(self, q, values):
+        weights, rows = self._bind(q)
+        result = jnp.sum(rows * values[self._counts()], axis=1)
+        if weights is None:
+            return result
+        b = self.corner_size
+        g, w = weights
+        core = result[b:-b].reshape(-1, self.nodes_per_element)
+        return jnp.concatenate((result[:b], jnp.sum(w * core[g], axis=1), result[-b:]))
+
+    def _grouped_advance(self, q, mass):
+        weights, rows = self._bind(self._check_local(q, q))
+        return self._decode(rows, self._encode(weights, mass))
 
     def expect(self, probabilities, values):
-        """Group local square probabilities; use FFT for other source queries.
-
-        For representative count r and p=r/M, the supported mean displacement
-        is at most max_shift_sd * (1 + sqrt(M p (1-p))) copies. Adjacent probabilities within
-        a group may differ by at most 2/M. Explicit queries outside this domain
-        and rectangular source grids use FFT. The inherited forward action
-        transposes the chosen representation.
-        """
+        """Apply projected rows, using FFT for rectangular or nonlocal queries."""
         return _expect_queries(self, self._local_expect, probabilities, values)
-
-    def _local_expect(self, probabilities, values):
-        return self._row_expect(self._rows(probabilities), values)
-
-
-def _expect_queries(geometry, local_expect, probabilities, values):
-    """Use the backend's grouped model for local square queries and FFT elsewhere."""
-    probabilities = jnp.asarray(probabilities, dtype=jnp.float64)
-    values = jnp.asarray(values, dtype=jnp.float64)
-    if probabilities.ndim != 1 or values.shape != geometry.membership.shape:
-        raise ValueError(
-            "expect requires a probability vector and 2 * pop_size + 1 destination values"
-        )
-    if probabilities.shape != geometry.membership.shape:
-        return _fft_expect(geometry.pop_size, probabilities, values)
-    return jax.lax.cond(
-        geometry._is_local(probabilities),
-        lambda: local_expect(probabilities, values),
-        lambda: _fft_expect(geometry.pop_size, probabilities, values),
-    )

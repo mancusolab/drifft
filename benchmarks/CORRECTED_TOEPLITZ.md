@@ -30,7 +30,7 @@ At 64,000 copies the neutral order-12 maximum occurred at source count 3,731. Th
 
 In an earlier implementation of the same expansion, a direct grouped convolution took 36.6 s for 100 neutral order-8 actions at 64,000 copies on this machine. These runs show the gain from sharing FFTs across the Toeplitz kernels. The stored band remained faster in every matched comparison in the table. The two implementations were timed separately, and timings can vary across runs.
 
-## Reproduce
+## Historical reproduction (checkout a2a0c87)
 
 Run these commands from the checkout with JAX x64 available. The script enables float64 and selects CPU. Both commands check all interior rows. By default the script probes nine evenly spaced interior groups.
 

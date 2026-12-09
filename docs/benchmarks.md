@@ -76,29 +76,40 @@ The older [CPU report](https://github.com/mancusolab/drifft/blob/main/benchmarks
 record earlier revisions. Interpret those measurements against their recorded
 implementations rather than the current code.
 
-## Fixed-group Banded evolution
+## Projected Banded evolution
 
-`benchmarks/compare_banded.py` compares three layouts of the same condensed
-operator, measures end-to-end Sequential evolution against FFT and Jacobi, and
-sweeps grouping resolution, corner size, and tail tolerance. See
-`benchmarks/BANDED.md` in the checkout for reproduction commands, measured
-results, and links to the individual timing samples.
+Run the full-count comparison on the original and four-point mixtures with:
 
-## Corrected Toeplitz core
-
-Run the same grouped hold with the stored band and the corrected convolution
-backend using the following command from the repository root.
-
-```sh
-uv run python benchmarks/compare_toeplitz.py --copies 6000 64000 --orders 4 8
+```bash
+uv run python benchmarks/compare_projected.py --output benchmarks/projected_banded_64k_cpu.json
 ```
 
-The script times synchronized applications of the prepared reduced operators.
-It records setup cost, retained operator array bytes, and agreement with
-grouped binomial probabilities from a mode-centered PMF recurrence and SciPy
-CDF differences. Use `--all-rows` to check every interior source. Add
-`--selection 0.05 --max-shift-sd 4` for the selected example. The full CPU
-results and reproduction commands are in `benchmarks/CORRECTED_TOEPLITZ.md`.
+The report records synchronized warm timings, compilation, geometry storage,
+mass defects, and L1 differences from FFT. The previous hard-assignment
+implementation is included as a benchmark baseline.
+
+For an independent comparison, `benchmarks/validate_projected.py` constructs
+a sparse full-count transition from SciPy binomial PMFs. Its retained rows
+cover ten binomial standard deviations plus 40 counts on either side of the
+mean. The largest omitted row mass at 64,000 copies was below `6e-25`.
+Selection uses drifft's underdominance convention with strength 0.05.
+
+| Full-count L1 against direct binomial propagation | One generation | 100 generations |
+|---|---:|---:|
+| Neutral, original rare/common/uniform mixture | 6.25e-11 | 1.75e-13 |
+| Neutral, four-point research fixture | 6.57e-11 | 8.15e-13 |
+| Selected, original mixture | 4.66e-11 | 2.42e-13 |
+| Selected, four-point research fixture | 6.87e-11 | 8.58e-13 |
+
+The largest one-step L1 among 73 sampled starting counts was `1.81e-10`.
+All cases used 128 exact counts per end, 32 nodes per element, and width 8
+on the fixed angular mesh. The research fixture assigns equal mass to counts
+37, 10,528, 32,013, and 63,893. The original mixture assigns 40% to a singleton,
+40% to count 21,333, and 20% uniformly over the count grid.
+
+```bash
+uv run python benchmarks/validate_projected.py --output benchmarks/projected_direct_64k_cpu.json
+```
 
 ## FFT numerical validation
 

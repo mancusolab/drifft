@@ -90,9 +90,9 @@ of `None` means that contribution is not certified. A `budget` is only an
 allocation. In particular, transform and roundoff allowances do not establish
 a total floating-point error bound.
 
-Banded exposes a binomial tail tolerance and a grouping resolution. Assess the
-error from representative rows separately by refining the groups for the target
-observable and interval.
+Banded exposes a binomial tail tolerance, Chebyshev element width, and node
+count. Assess full-count interpolation error for the target observable and
+interval by changing the width and node count.
 
 NUFFT, Jacobi, and FFT accept `grad_atol` with an explicit `angular_sensitivity` bound
 on $|\partial_s q|/\sqrt{q(1-q)}$ over the parameter domain. The coordinate $s$
