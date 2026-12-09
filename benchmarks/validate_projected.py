@@ -8,7 +8,7 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
-from compare_banded import evolve, initial_mass, note_mass
+from banded_common import evolve, initial_mass, note_mass
 from scipy.sparse import csr_matrix
 from scipy.stats import binom
 

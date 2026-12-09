@@ -31,7 +31,6 @@ import jax.numpy as jnp
 import lineax as lx
 
 from .._backend import AbstractTransitionBackend, Banded, Jacobi
-from .._backend._hard_banded import HardBanded
 from .._frequency import AbstractFrequencyMap
 from .._operator import Transition
 from .band_lu import BandedEpochOperator
@@ -51,7 +50,7 @@ def validate_domain(backend, distribution, frequency_map):
     """Retain runtime domain checks even when no power action is scheduled."""
     if isinstance(backend, Jacobi) and backend._supports_reduced_map(frequency_map):
         distribution = backend._validate_parameters(distribution, frequency_map)
-    if isinstance(backend, (Banded, HardBanded)):
+    if isinstance(backend, Banded):
         probabilities = Transition(backend, frequency_map).probabilities
         distribution = backend._check_local(distribution, probabilities)
     return distribution
@@ -145,9 +144,8 @@ def _prepare_jacobi(
     )
 
 
-@_prepare_epoch.register(HardBanded)
 @_prepare_epoch.register(Banded)
-def _prepare_grouped(
+def _prepare_banded(
     backend,
     frequency_map,
     generations,
@@ -157,18 +155,10 @@ def _prepare_grouped(
     *,
     banded_solve=False,
 ):
-    """Group counts once, power H.T, then apply the final representative rows."""
+    """Encode counts once, power the reduced forward operator, then decode."""
     probabilities = Transition(backend, frequency_map).probabilities
-    if isinstance(backend, Banded):
-        weights, rows = backend._bind(
-            backend._check_local(probabilities, probabilities)
-        )
-        encode_counts = partial(backend._encode, weights)
-        hybrid = backend._assemble(weights, rows) if generations > 1 else None
-    else:
-        rows = backend._sample_rows(probabilities)
-        encode_counts = backend._encode
-        hybrid = backend.hybrid_plan.assemble(rows) if generations > 1 else None
+    weights, rows = backend._bind(backend._check_local(probabilities, probabilities))
+    encode_counts = partial(backend._encode, weights)
     decode_counts = partial(backend._decode, rows)
     groups = rows.shape[0]
 
@@ -195,7 +185,7 @@ def _prepare_grouped(
             identity, input_map, 0, output_map, source, False, jnp.asarray(1.0)
         )
 
-    assert hybrid is not None
+    hybrid = backend._assemble(weights, rows)
     encoded_source = encode(source) if augmented else None
 
     def advance(state):

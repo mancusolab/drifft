@@ -8,7 +8,7 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
-from compare_banded import initial_mass, timed
+from banded_common import initial_mass, timed
 
 import drifft
 

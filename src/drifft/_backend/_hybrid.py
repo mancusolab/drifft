@@ -112,7 +112,6 @@ class Hybrid(eqx.Module):
 class HybridPlan(eqx.Module):
     """Fixed supports for direct aggregation of retained binomial count windows."""
 
-    membership: jax.Array
     begin: jax.Array
     end: jax.Array
     starts: jax.Array
@@ -124,25 +123,20 @@ class HybridPlan(eqx.Module):
     corner: int = eqx.field(static=True)
     blocks: tuple[_Block, ...] = eqx.field(static=True)
 
-    def aggregate(self, rows, row_indices, starts, width):
-        """Accumulate selected PMF rows directly into consecutive group columns."""
-        counts = self.begin[row_indices, None] + jnp.arange(rows.shape[1])
-        groups = self.membership[jnp.minimum(counts, self.membership.size - 1)]
-        slots = groups - starts
-        valid = (counts <= self.end[row_indices, None]) & (slots >= 0)
-        slots = jnp.where(valid, slots, width)
-        target = jnp.zeros((counts.shape[0], width), dtype=rows.dtype)
-        return target.at[jnp.arange(counts.shape[0])[:, None], slots].add(
-            rows[row_indices], mode="drop"
-        )
+    def assemble_count_rows(self, rows: jax.Array) -> Hybrid:
+        """Pack retained binomial rows when every count has its own node."""
 
-    def assemble(self, rows: jax.Array) -> Hybrid:
-        """Assemble a hybrid operator for one-hot membership."""
+        def rectangle(row, height, col, width):
+            selected = slice(row, row + height)
+            cols = col + jnp.arange(width)
+            slots = cols - self.begin[selected, None]
+            valid = (slots >= 0) & (cols <= self.end[selected, None])
+            weights = jnp.take_along_axis(
+                rows[selected], jnp.clip(slots, 0, rows.shape[1] - 1), axis=1
+            )
+            return jnp.where(valid, weights, 0)
 
-        def aggregate(row, height, starts, width):
-            return self.aggregate(rows, slice(row, row + height), starts, width)
-
-        return self.pack(aggregate)
+        return self.pack(rectangle)
 
     def pack(self, aggregate) -> Hybrid:
         """Fill all planned blocks from a row-window coefficient evaluator."""
@@ -166,16 +160,7 @@ class HybridPlan(eqx.Module):
         )
 
 
-def plan_hybrid(
-    membership: np.ndarray, begin: np.ndarray, end: np.ndarray, corner: int
-) -> HybridPlan:
-    """Plan group-space storage from ordered membership and inclusive count windows."""
-    return plan_windows(
-        membership, begin, end, corner, membership[begin], membership[end]
-    )
-
-
-def plan_windows(membership, begin, end, corner, first, last):
+def plan_windows(begin, end, corner, first, last):
     """Plan compact blocks from inclusive reduced-column envelopes."""
     length = begin.size
     upper = length - corner
@@ -218,7 +203,6 @@ def plan_windows(membership, begin, end, corner, first, last):
     return HybridPlan(
         lower_bandwidth=lower_bandwidth,
         upper_bandwidth=upper_bandwidth,
-        membership=jnp.asarray(membership, dtype=jnp.int32),
         begin=jnp.asarray(begin, dtype=jnp.int32),
         end=jnp.asarray(end, dtype=jnp.int32),
         starts=jnp.asarray(starts, dtype=jnp.int32),

@@ -84,9 +84,7 @@ queries use FFT. Selection and mutation gradients are piecewise smooth within
 elements. Exact roots use a removable-pole formula and an element boundary
 selects the interval on its right, except at the last edge.
 
-`resolution` now specifies angular **element width** times $\sqrt M$.
-The former hard-group spacing had different units of interpretation. Use the
-new default of 8 when migrating a hard-group configuration.
+`resolution` specifies angular **element width** times $\sqrt M$.
 `tail_tol` bounds omitted mass per binomial row. The natural logarithm
 of the one-step interpolation bound is available as `log_projection_bound`;
 floating-point and tail errors are additional. Sequential and PolynomialKrylov

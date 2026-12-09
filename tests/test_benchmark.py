@@ -86,29 +86,3 @@ def test_benchmark_help_and_json_output():
     report = json.loads(result.stdout)
     assert report["runs"][0]["M"] == 16
     assert report["config"]["device"] == "cpu"
-
-
-def test_banded_sweep_uses_requested_corner_size():
-    """An explicit sweep baseline can exceed the default size-dependent corner."""
-    output = subprocess.check_output(
-        [
-            sys.executable,
-            str(SCRIPT.with_name("compare_banded.py")),
-            "sweep",
-            "--sizes",
-            "16",
-            "--corner",
-            "5",
-            "--generations",
-            "1",
-        ],
-        text=True,
-    )
-    configurations = json.loads(output)["runs"][0]["configurations"]
-    assert [case["geometry"]["corner_size"] for case in configurations] == [
-        5,
-        8,
-        5,
-        5,
-        5,
-    ]

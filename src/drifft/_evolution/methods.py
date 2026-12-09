@@ -40,13 +40,12 @@ import jax.numpy as jnp
 import lineax as lx
 
 from .._backend import AbstractTransitionBackend, Banded, Jacobi
-from .._backend._hard_banded import HardBanded
 from .._frequency import AbstractFrequencyMap
 from .autodiff import _cached_power_action, _frechet_action, _power_action
 from .operators import _numerical_operator, _operator_pushforward
 from .preparation import (
+    _prepare_banded,
     _prepare_epoch,
-    _prepare_grouped,
     validate_domain,
     validate_representation,
 )
@@ -263,7 +262,7 @@ def prepare_epoch(
             operator, _identity, 0, _identity, offset, False, jnp.asarray(1.0)
         )
     if isinstance(backend, Banded) and isinstance(method, RationalKrylov):
-        return _prepare_grouped(
+        return _prepare_banded(
             backend,
             frequency_map,
             generations,
@@ -423,10 +422,6 @@ class AbstractKrylovMethod(AbstractEpochMethod):
         value checks are deferred to preparation, including for zero generations.
         """
         validate_representation(backend, frequency_map, method_name=type(self).__name__)
-        if isinstance(backend, HardBanded) and not self._polynomial:
-            raise TypeError(
-                f"{type(backend).__name__} supports Sequential and PolynomialKrylov; structured shifted solves are unavailable"
-            )
         if isinstance(backend, Jacobi):
             backend._validate_reduced_map(frequency_map)
 

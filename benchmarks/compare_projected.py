@@ -1,4 +1,4 @@
-"""Compare full-count Banded, hard assignment, Jacobi and FFT on two mixtures."""
+"""Compare full-count Banded, Jacobi and FFT on two mixtures."""
 
 import argparse
 import json
@@ -11,10 +11,9 @@ from pathlib import Path
 import jax
 import jax.numpy as jnp
 import numpy as np
-from compare_banded import evolve, initial_mass, note_mass, storage_bytes, timed
+from banded_common import evolve, initial_mass, note_mass, storage_bytes, timed
 
 import drifft
-from drifft._backend._hard_banded import HardBanded
 
 
 def profile(backend, selection, repeats):
@@ -104,10 +103,6 @@ def main():
         for name, constructor in (
             ("FFT", drifft.FFT),
             ("Jacobi", drifft.Jacobi),
-            (
-                "HardBanded",
-                lambda n, sel=sel: HardBanded(n, max_shift_sd=4 if sel else 2),
-            ),
             ("Banded", drifft.Banded),
         ):
             start = time.perf_counter()

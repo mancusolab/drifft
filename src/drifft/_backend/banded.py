@@ -151,7 +151,7 @@ class Banded(AbstractTransitionBackend):
         else:
             row_lower, row_upper = lower, upper
         begin, end = _windows(m, row_lower, row_upper, tail_tol)
-        self.plan = plan_windows(first, begin, end, b, first[begin], last[end])
+        self.plan = plan_windows(begin, end, b, first[begin], last[end])
         self.window_width = int(max(end - begin + 1))
         self._logchoose = jnp.asarray(_log_binomial_coefficients(m))
         self.log_projection_bound = -math.inf
@@ -257,7 +257,7 @@ class Banded(AbstractTransitionBackend):
     def _assemble(self, weights, rows):
         plan = self.plan
         if weights is None:
-            return plan.assemble(rows)
+            return plan.assemble_count_rows(rows)
         g, w = weights
         b, r = self.corner_size, self.nodes_per_element
 

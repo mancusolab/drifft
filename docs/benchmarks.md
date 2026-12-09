@@ -85,8 +85,7 @@ uv run python benchmarks/compare_projected.py --output benchmarks/projected_band
 ```
 
 The report records synchronized warm timings, compilation, geometry storage,
-mass defects, and L1 differences from FFT. The previous hard-assignment
-implementation is included as a benchmark baseline.
+mass defects, and L1 differences from FFT for Banded and Jacobi.
 
 For an independent comparison, `benchmarks/validate_projected.py` constructs
 a sparse full-count transition from SciPy binomial PMFs. Its retained rows

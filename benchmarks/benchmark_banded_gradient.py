@@ -12,7 +12,7 @@ from time import perf_counter
 import jax
 import jax.numpy as jnp
 import numpy as np
-from compare_banded import initial_mass
+from banded_common import initial_mass
 
 import drifft
 
