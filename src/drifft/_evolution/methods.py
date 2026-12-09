@@ -39,12 +39,11 @@ import jax
 import jax.numpy as jnp
 import lineax as lx
 
-from .._backend import AbstractTransitionBackend, Banded, Jacobi
+from .._backend import AbstractTransitionBackend, Jacobi
 from .._frequency import AbstractFrequencyMap
 from .autodiff import _cached_power_action, _frechet_action, _power_action
-from .operators import _numerical_operator, _operator_pushforward
+from .operators import _numerical_operator, _operator_pushforward, _rational_operator
 from .preparation import (
-    _prepare_banded,
     _prepare_epoch,
     validate_domain,
     validate_representation,
@@ -213,12 +212,13 @@ def prepare_epoch(
     segregating: bool = False,
     source_mass: jax.Array | None = None,
 ) -> EpochProblem:
-    r"""Prepare a method's working problem from population-space inputs.
+    r"""Prepare a backend's working problem from population-space inputs.
 
     Selects working coordinates from the backend and frequency map after method
-    validation. The problem can encode multiple initial distributions. The returned operator
-    includes per-generation source mass when supplied; reconstruction restores
-    the requested population layout and any final source contribution.
+    validation. Compatible methods can solve the same problem for multiple
+    initial distributions. The operator includes per-generation source mass
+    when supplied. Reconstruction restores the requested population layout
+    and any final source contribution.
 
     !!! example "Example: Prepare and solve an interval"
 
@@ -260,16 +260,6 @@ def prepare_epoch(
         )
         return EpochProblem(
             operator, _identity, 0, _identity, offset, False, jnp.asarray(1.0)
-        )
-    if isinstance(backend, Banded) and isinstance(method, RationalKrylov):
-        return _prepare_banded(
-            backend,
-            frequency_map,
-            generations,
-            segregating,
-            source,
-            source_mass is not None,
-            banded_solve=True,
         )
     return _prepare_epoch(
         backend,
@@ -507,27 +497,27 @@ class AbstractKrylovMethod(AbstractEpochMethod):
             )
         if problem.steps == 0:
             return PowerResult(initial)
-        arrays, static = eqx.partition(problem, eqx.is_array)
-        # Basis construction is an adaptive approximation, not the derivative of
-        # A**g x. Stop its AD path and attach that mathematical rule to the cached
-        # value below, retaining the primal diagnostics without a second projection.
-        raw_problem = eqx.combine(jax.tree.map(jax.lax.stop_gradient, arrays), static)
-        raw_problem = eqx.tree_at(
-            lambda p: p.operator, raw_problem, _numerical_operator(raw_problem.operator)
-        )
+        # Packing must stay differentiable so the power pullback reaches the
+        # original compact coefficients. Only basis construction is stopped.
+        operator = problem.operator
+        if not self._polynomial:
+            operator = _rational_operator(operator)
+        arrays, static = eqx.partition(operator, eqx.is_array)
+        stopped = eqx.combine(jax.tree.map(jax.lax.stop_gradient, arrays), static)
+        numerical = _numerical_operator(stopped)
         projection = project(
-            raw_problem,
+            eqx.tree_at(lambda p: p.operator, problem, numerical),
             jax.lax.stop_gradient(initial),
             self.dimension,
             polynomial=self._polynomial,
         )
         fine = _cached_power_action(
-            problem.operator,
+            operator,
             self,
             initial,
             problem.steps,
             projection.fine,
-            raw_problem.operator,
+            numerical,
         )
         return _projected_result(
             problem, projection._replace(fine=fine), self.rtol, self.atol

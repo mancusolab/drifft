@@ -87,8 +87,11 @@ selects the interval on its right, except at the last edge.
 `resolution` specifies angular **element width** times $\sqrt M$.
 `tail_tol` bounds omitted mass per binomial row. The natural logarithm
 of the one-step interpolation bound is available as `log_projection_bound`;
-floating-point and tail errors are additional. Sequential and PolynomialKrylov
-support projected holds. RationalKrylov packs the reduced matrix into diagonals and reuses one pivoted
-band LU per basis construction. For $n$ nodes and lower and upper bandwidths
+floating-point and tail errors are additional.
+
+One prepared Banded epoch can be solved with any of the three evolution methods.
+Sequential and PolynomialKrylov apply the compact corner and core blocks directly.
+RationalKrylov packs those blocks into diagonals at solve time and reuses one
+pivoted band LU per basis construction. For $n$ nodes and lower and upper bandwidths
 $l,u$, factor storage is $O(n(2l+u+1))$. An affine source is handled separately
 and does not widen the band.

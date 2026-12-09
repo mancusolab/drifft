@@ -37,7 +37,7 @@ def test_compact_projection_against_independent_cardinal_polynomials():
     eye = jnp.eye(nodes.size)
     C = backend._assemble(weights, rows)
     lower, upper = backend.plan.upper_bandwidth, backend.plan.lower_bandwidth
-    packed = C.forward_band(lower, upper)
+    packed = C.forward_band()
     i = np.arange(nodes.size)[:, None]
     j = i + np.arange(lower + upper + 1) - lower
     expected = np.where(
@@ -245,11 +245,12 @@ def test_tiny_resolution_uses_exact_count_grid():
     assert backend.edges.size == 0
 
 
-def test_rational_banded_prepares_packed_reduced_forward_operator():
-    """One LU covers the reduced state, including killing and affine forcing."""
-    import lineax as lx
+def test_prepared_banded_epoch_is_reusable_across_methods():
+    """All methods consume the compact epoch, including its affine source."""
+    from unittest.mock import patch
 
-    from drifft._evolution.band_lu import BandedEpochOperator
+    from drifft._evolution import band_lu
+    from drifft._evolution.operators import _rational_operator
 
     backend = drifft.Banded(96, corner_size=8, resolution=6, nodes_per_element=8)
     mapping = drifft.Mutation(0.001, 0.002)
@@ -264,24 +265,33 @@ def test_rational_banded_prepares_packed_reduced_forward_operator():
             source_mass=jnp.full(191, 0.0001),
         )
 
-    rational = prepare(drifft.RationalKrylov())
-    compact = prepare(drifft.Sequential())
-    assert isinstance(rational.operator, BandedEpochOperator)
-    assert isinstance(compact.operator, lx.FunctionLinearOperator)
-    assert rational.operator.band.shape == (
+    methods = (drifft.Sequential(), drifft.PolynomialKrylov(), drifft.RationalKrylov())
+    problem = prepare(methods[0])
+    for method in methods[1:]:
+        assert isinstance(prepare(method).operator, band_lu.CompactBandedOperator)
+    compact = problem.operator
+    assert isinstance(compact, band_lu.CompactBandedOperator)
+    packed = _rational_operator(compact)
+    assert packed.band.shape == (
         backend.nodes.size,
         backend.plan.lower_bandwidth + backend.plan.upper_bandwidth + 1,
     )
-    expected = jax.vmap(compact.operator.mv)(jnp.eye(backend.nodes.size + 1)).T
-    np.testing.assert_allclose(
-        rational.operator.as_matrix(), expected, rtol=0, atol=1e-14
-    )
+    expected = jax.vmap(compact.mv)(jnp.eye(backend.nodes.size + 1)).T
+    np.testing.assert_allclose(packed.as_matrix(), expected, rtol=0, atol=1e-14)
 
     rhs = jnp.linspace(-1.0, 2.0, expected.shape[0])
+    reference = np.linalg.matrix_power(np.asarray(expected), problem.steps) @ rhs
+    for method in methods:
+        with patch.object(band_lu, "factor_band", wraps=band_lu.factor_band) as factor:
+            result = method.solve(problem, rhs)
+        assert factor.call_count == int(isinstance(method, drifft.RationalKrylov))
+        assert bool(result.solve_success)
+        np.testing.assert_allclose(result.state, reference, atol=1e-8)
+    np.testing.assert_allclose(compact.T.mv(rhs), expected.T @ rhs, atol=1e-13)
     shift = 11.5
     for operator, matrix in (
-        (rational.operator, expected),
-        (rational.operator.T, expected.T),
+        (packed, expected),
+        (packed.T, expected.T),
     ):
         x, success = operator.shifted_solve(shift)(rhs)
         assert bool(success)
@@ -333,7 +343,7 @@ def test_packed_band_pullback_matches_action_vjp(
     """Check every packed slot and inactive leaf against ordinary AD of mv."""
     import equinox as eqx
 
-    from drifft._evolution.band_lu import BandedEpochOperator
+    from drifft._evolution.band_lu import PackedBandedOperator
     from drifft._evolution.operators import _contract_operator_factors
 
     rng = np.random.default_rng(51)
@@ -342,7 +352,7 @@ def test_packed_band_pullback_matches_action_vjp(
     columns = np.arange(n)[:, None] + np.arange(width) - 1
     band = jnp.where((columns >= 0) & (columns < n), band, 0.0)
     source = jnp.asarray(rng.normal(size=n)) if has_source else None
-    operator = BandedEpochOperator(band, 1, source, transposed)
+    operator = PackedBandedOperator(band, 1, source=source, transposed=transposed)
     template = operator
     if not band_active:
         template = eqx.tree_at(lambda op: op.band, template, None)

@@ -58,17 +58,25 @@ class Hybrid(eqx.Module):
     interfaces: tuple[jax.Array, ...]
     blocks: tuple[_Block, ...] = eqx.field(static=True)
 
-    def forward_band(self, lower, upper):
-        """Pack the forward matrix H.T with its diagonal at slot lower."""
+    forward_lower: int = eqx.field(static=True)
+    forward_upper: int = eqx.field(static=True)
+
+    @property
+    def size(self):
+        """Number of reduced population coordinates across all three regions."""
+        return 2 * self.lower_corner.shape[0] + self.core.coefficients.shape[0]
+
+    def forward_band(self):
+        """Pack H.T with its diagonal at slot forward_lower."""
         corner = self.lower_corner.shape[0]
-        core_size = self.core.coefficients.shape[0]
-        right = corner + core_size
-        band = jnp.zeros((right + corner, lower + upper + 1), self.lower_corner.dtype)
+        right = self.size - corner
+        width = self.forward_lower + self.forward_upper + 1
+        band = jnp.zeros((self.size, width), self.lower_corner.dtype)
 
         def insert(target, row, col, weights):
             rows = row + jnp.arange(weights.shape[0])[:, None]
             cols = col + jnp.arange(weights.shape[1])
-            return target.at[cols, lower + rows - cols].set(
+            return target.at[cols, self.forward_lower + rows - cols].set(
                 weights, unique_indices=True
             )
 
@@ -157,6 +165,9 @@ class HybridPlan(eqx.Module):
                 aggregate(b.row, b.height, b.col, b.width) for b in self.blocks
             ),
             blocks=self.blocks,
+            # Transposing the planned expectation rows swaps the bandwidths.
+            forward_lower=self.upper_bandwidth,
+            forward_upper=self.lower_bandwidth,
         )
 
 

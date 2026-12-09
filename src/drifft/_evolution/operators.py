@@ -37,6 +37,12 @@ import lineax as lx
 
 
 @singledispatch
+def _rational_operator(operator):
+    """Choose differentiable coordinates for a rational power and its adjoint."""
+    return operator
+
+
+@singledispatch
 def _numerical_operator(operator):
     """Preserve generic operator structure; specializations may assemble a cache.
 

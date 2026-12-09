@@ -44,6 +44,11 @@ def test_hybrid_matches_count_rows(corner, windows):
     vector = jnp.asarray(rng.normal(size=size))
     batch = jnp.stack((vector, -vector))
     model = eqx.filter_jit(plan.assemble_count_rows)(jnp.asarray(weights))
+    # Forward slot k in row i represents dense.T[i, i + k - lower].
+    forward = np.zeros((size, plan.upper_bandwidth + plan.lower_bandwidth + 1))
+    i, j = np.nonzero(dense.T)
+    forward[i, plan.upper_bandwidth + j - i] = dense.T[i, j]
+    np.testing.assert_array_equal(model.forward_band(), forward)
     np.testing.assert_allclose(
         jax.vmap(model.expect)(batch), batch @ dense.T, atol=1e-13, rtol=0
     )

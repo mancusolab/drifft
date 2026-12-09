@@ -1,6 +1,8 @@
-"""Pivoted general-band LU for the reduced Wright–Fisher resolvent."""
+"""Compact epoch actions, packed resolvents and their band LU factors."""
 
 # pattern: Functional Core
+from abc import abstractmethod
+from dataclasses import replace
 from typing import NamedTuple
 
 import equinox as eqx
@@ -8,7 +10,8 @@ import jax
 import jax.numpy as jnp
 import lineax as lx
 
-from .operators import _contract_operator_factors
+from .._backend._hybrid import Hybrid
+from .operators import _contract_operator_factors, _rational_operator
 
 
 class _BandLU(NamedTuple):
@@ -110,30 +113,20 @@ def factor_band(rows, lower):
     return _BandLU(pivots, multipliers, upper, jnp.all(ok))
 
 
-class BandedEpochOperator(lx.AbstractLinearOperator):
-    """Forward reduced operator with an optional affine source coordinate.
+class _AffineBandOperator(lx.AbstractLinearOperator):
+    """Apply the homogeneous source coordinate around a population action."""
 
-    The band stores the forward population action after endpoint killing.
-    """
+    source: jax.Array | None = eqx.field(kw_only=True)
+    transposed: bool = eqx.field(static=True, kw_only=True, default=False)
 
-    band: jax.Array
-    lower: int = eqx.field(static=True)
-    source: jax.Array | None
-    transposed: bool = eqx.field(static=True, default=False)
-
-    def _columns(self, row):
-        """Map packed slots to population columns, clipping zero-padding slots."""
-        size, width = self.band.shape
-        return jnp.clip(row + jnp.arange(width) - self.lower, 0, size - 1)
+    @abstractmethod
+    def _population_mv(self, vector, /):
+        """Apply the population block in the current orientation."""
 
     def mv(self, vector):
-        """Apply the population band and the optional homogeneous coordinate."""
+        """Apply the augmented matrix [[A, source], [0, 1]] or its transpose."""
         pop = vector if self.source is None else vector[:-1]
-        cols = self._columns(jnp.arange(pop.size)[:, None])
-        if not self.transposed:
-            result = jnp.sum(self.band * pop[cols], axis=1)
-        else:
-            result = jnp.zeros_like(pop).at[cols].add(self.band * pop[:, None])
+        result = self._population_mv(pop)
         if self.source is None:
             return result
         if self.transposed:
@@ -141,10 +134,58 @@ class BandedEpochOperator(lx.AbstractLinearOperator):
         return jnp.append(result + self.source * vector[-1], vector[-1])
 
     def transpose(self):
-        """Transpose both the population and affine blocks."""
-        return BandedEpochOperator(
-            self.band, self.lower, self.source, not self.transposed
+        return replace(self, transposed=not self.transposed)
+
+
+class CompactBandedOperator(_AffineBandOperator):
+    """Reduced epoch operator retaining the backend's corner and core blocks."""
+
+    hybrid: Hybrid
+
+    def _population_mv(self, vector):
+        return (
+            self.hybrid.expect(vector)
+            if self.transposed
+            else self.hybrid.advance(vector)
         )
+
+    def in_structure(self):
+        size = self.hybrid.size + int(self.source is not None)
+        return jax.ShapeDtypeStruct((size,), self.hybrid.lower_corner.dtype)
+
+    out_structure = in_structure
+
+    def as_matrix(self):
+        return _pack_banded(self).as_matrix()
+
+
+@_rational_operator.register(CompactBandedOperator)
+def _pack_banded(operator):
+    """Pack once for band LU and its matching coefficient pullback."""
+    return PackedBandedOperator(
+        operator.hybrid.forward_band(),
+        operator.hybrid.forward_lower,
+        source=operator.source,
+        transposed=operator.transposed,
+    )
+
+
+class PackedBandedOperator(_AffineBandOperator):
+    """Packed forward population band used for rational powers."""
+
+    band: jax.Array
+    lower: int = eqx.field(static=True)
+
+    def _columns(self, row):
+        """Map packed slots to population columns, clipping zero-padding slots."""
+        size, width = self.band.shape
+        return jnp.clip(row + jnp.arange(width) - self.lower, 0, size - 1)
+
+    def _population_mv(self, pop):
+        cols = self._columns(jnp.arange(pop.size)[:, None])
+        if self.transposed:
+            return jnp.zeros_like(pop).at[cols].add(self.band * pop[:, None])
+        return jnp.sum(self.band * pop[cols], axis=1)
 
     def in_structure(self):
         """Shape of a state in the reduced epoch coordinates."""
@@ -191,7 +232,7 @@ class BandedEpochOperator(lx.AbstractLinearOperator):
         return solve
 
 
-@_contract_operator_factors.register(BandedEpochOperator)
+@_contract_operator_factors.register(PackedBandedOperator)
 def _contract_banded_factors(operator, template, left, right):
     """Return cotangents for the active leaves of the stored forward operator.
 
@@ -217,23 +258,23 @@ def _contract_banded_factors(operator, template, left, right):
     return result
 
 
-@lx.is_diagonal.register(BandedEpochOperator)
-@lx.is_tridiagonal.register(BandedEpochOperator)
-@lx.is_lower_triangular.register(BandedEpochOperator)
-@lx.is_upper_triangular.register(BandedEpochOperator)
-@lx.is_symmetric.register(BandedEpochOperator)
-@lx.is_positive_semidefinite.register(BandedEpochOperator)
-@lx.is_negative_semidefinite.register(BandedEpochOperator)
+@lx.is_diagonal.register(_AffineBandOperator)
+@lx.is_tridiagonal.register(_AffineBandOperator)
+@lx.is_lower_triangular.register(_AffineBandOperator)
+@lx.is_upper_triangular.register(_AffineBandOperator)
+@lx.is_symmetric.register(_AffineBandOperator)
+@lx.is_positive_semidefinite.register(_AffineBandOperator)
+@lx.is_negative_semidefinite.register(_AffineBandOperator)
 def _no_tags(operator):
     return False
 
 
-@lx.conj.register(BandedEpochOperator)  # Population operators are real.
-@lx.linearise.register(BandedEpochOperator)
+@lx.conj.register(_AffineBandOperator)  # Population operators are real.
+@lx.linearise.register(_AffineBandOperator)
 def _linearise(operator):
     return operator
 
 
-@lx.materialise.register(BandedEpochOperator)
+@lx.materialise.register(_AffineBandOperator)
 def _materialise(operator):
     return lx.MatrixLinearOperator(operator.as_matrix())

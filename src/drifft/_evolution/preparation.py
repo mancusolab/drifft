@@ -33,7 +33,7 @@ import lineax as lx
 from .._backend import AbstractTransitionBackend, Banded, Jacobi
 from .._frequency import AbstractFrequencyMap
 from .._operator import Transition
-from .band_lu import BandedEpochOperator
+from .band_lu import CompactBandedOperator
 from .parameterized import _JacobiOperator
 from .problem import EpochProblem, _identity
 
@@ -152,8 +152,6 @@ def _prepare_banded(
     segregating,
     source,
     augmented,
-    *,
-    banded_solve=False,
 ):
     """Encode counts once, power the reduced forward operator, then decode."""
     probabilities = Transition(backend, frequency_map).probabilities
@@ -185,31 +183,16 @@ def _prepare_banded(
             identity, input_map, 0, output_map, source, False, jnp.asarray(1.0)
         )
 
-    hybrid = backend._assemble(weights, rows)
-    encoded_source = encode(source) if augmented else None
-
-    def advance(state):
-        mass = hybrid.advance(state[:-1] if augmented else state)
-        if segregating:
-            # Endpoint groups are singletons. Kill hits before the next step,
-            # including when mutation could return endpoint mass to the interior.
-            mass = mass.at[0].set(0).at[-1].set(0)
-        if encoded_source is not None:
-            mass = jnp.concatenate((mass + encoded_source * state[-1], state[-1:]))
-        return mass
-
-    size = groups + int(augmented)
-    if banded_solve:
-        plan = backend.plan
-        # The plan describes expectation rows. Population evolution uses H.T.
-        band = hybrid.forward_band(plan.upper_bandwidth, plan.lower_bandwidth)
-        if segregating:
-            band = band.at[0].set(0).at[-1].set(0)
-        operator = BandedEpochOperator(band, plan.upper_bandwidth, encoded_source)
-    else:
-        operator = lx.FunctionLinearOperator(
-            advance, jax.ShapeDtypeStruct((size,), source.dtype)
-        )
+    power_rows = rows
+    if segregating:
+        # Endpoint groups are singletons. Killing hits during assembly prevents
+        # mutation from returning absorbed mass on a later step.
+        counts = backend._counts()
+        power_rows = jnp.where((counts > 0) & (counts < backend._gene_copies), rows, 0)
+    operator = CompactBandedOperator(
+        backend._assemble(weights, power_rows),
+        source=encode(source) if augmented else None,
+    )
     scale = (
         1 + (generations - 1) * jnp.sum(jnp.abs(source))
         if augmented

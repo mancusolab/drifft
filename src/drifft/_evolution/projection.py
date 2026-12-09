@@ -31,7 +31,7 @@ import jax
 import jax.numpy as jnp
 import lineax as lx
 
-from .band_lu import BandedEpochOperator
+from .band_lu import PackedBandedOperator
 from .problem import EpochProblem, PowerResult
 
 
@@ -164,7 +164,7 @@ def _direct_shifted_solve(operator, steps):
     """Build the resolvent factorization supported by this representation."""
     if isinstance(operator, lx.MatrixLinearOperator):
         return _dense_shifted_solve(operator.matrix, steps)
-    if isinstance(operator, BandedEpochOperator):
+    if isinstance(operator, PackedBandedOperator):
         solve = operator.shifted_solve(_rational_shift(steps))
         return lambda rhs: _ShiftedSolveResult(*solve(rhs))
     return None
