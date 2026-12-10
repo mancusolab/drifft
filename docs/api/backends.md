@@ -79,8 +79,10 @@ Reported probabilities are reconstructed on the full count grid.
 The element edges cover the fixed displacement envelope and stay fixed during
 differentiation. The allowed shift at source frequency $p$ is
 `max_shift_sd` times $(1+\sqrt{M p(1-p)})/M$ for $M$ copies.
-Local square holds require this envelope. Explicit nonlocal or rectangular
-queries use FFT. Selection and mutation gradients are piecewise smooth within
+Prepared Banded epochs require the map to stay within this envelope.
+For a one-generation `Transition`, rectangular grids or any probability outside
+the envelope trigger FFT for the whole action, whether probabilities come from a
+frequency map or are supplied explicitly. Selection and mutation gradients are piecewise smooth within
 elements. Exact roots use a removable-pole formula and an element boundary
 selects the interval on its right, except at the last edge.
 

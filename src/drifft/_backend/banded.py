@@ -303,11 +303,6 @@ class Banded(AbstractTransitionBackend):
 
         return plan.pack(rectangle)
 
-    def _grouped_expect(self, q, values):
-        if values.shape != (self._gene_copies + 1,):
-            raise ValueError("Banded requires 2 * pop_size + 1 destination values")
-        return self._local_expect(self._check_local(q, q), values)
-
     def _local_expect(self, q, values):
         weights, rows = self._bind(q)
         result = jnp.sum(rows * values[self._counts()], axis=1)
@@ -317,10 +312,6 @@ class Banded(AbstractTransitionBackend):
         g, w = weights
         core = result[b:-b].reshape(-1, self.nodes_per_element)
         return jnp.concatenate((result[:b], jnp.sum(w * core[g], axis=1), result[-b:]))
-
-    def _grouped_advance(self, q, mass):
-        weights, rows = self._bind(self._check_local(q, q))
-        return self._decode(rows, self._encode(weights, mass))
 
     def expect(self, probabilities, values):
         """Apply projected rows, using FFT for rectangular or nonlocal queries."""

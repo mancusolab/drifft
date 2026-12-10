@@ -9,7 +9,7 @@ import jax
 import jax.numpy as jnp
 import lineax as lx
 
-from ._backend import AbstractTransitionBackend, Banded
+from ._backend import AbstractTransitionBackend
 from ._frequency import AbstractFrequencyMap
 from ._solve import (
     ExpectedVisitsResult,
@@ -183,16 +183,6 @@ class Transition(eqx.Module):
         frequencies = jnp.arange(size, dtype=jnp.float64) / (size - 1)
         return self.frequency_map.apply(frequencies)
 
-    def _actions(self):
-        """Use the local grouped operator for square grouped frequency-map models."""
-        if (
-            isinstance(self.backend, Banded)
-            and self.frequency_map is not None
-            and self.source_pop_size == self.backend.pop_size
-        ):
-            return self.backend._grouped_expect, self.backend._grouped_advance
-        return self.backend.expect, self.backend.advance
-
     @eqx.filter_jit
     def expect(self, values: jax.Array, *, segregating: bool = False) -> jax.Array:
         r"""Compute destination-value expectations at each source state.
@@ -232,15 +222,16 @@ class Transition(eqx.Module):
         if not isinstance(segregating, bool):
             raise ValueError("segregating must be a Python bool")
         values = jnp.asarray(values, dtype=jnp.float64)
-        expect, _ = self._actions()
         if segregating:
             if values.shape != (self.dest_size() - 2,):
                 raise ValueError(
                     "segregating values must match the destination interior"
                 )
-            expectations = expect(self.probabilities, jnp.pad(values, (1, 1)))
+            expectations = self.backend.expect(
+                self.probabilities, jnp.pad(values, (1, 1))
+            )
             return expectations[1:-1]
-        return expect(self.probabilities, values)
+        return self.backend.expect(self.probabilities, values)
 
     @eqx.filter_jit
     def advance(
@@ -289,11 +280,12 @@ class Transition(eqx.Module):
                 f"distribution must have {size} entries "
                 f"for the {'interior' if segregating else 'full'} source grid"
             )
-        _, advance = self._actions()
         if segregating:
-            propagated = advance(self.probabilities, jnp.pad(distribution, (1, 1)))
+            propagated = self.backend.advance(
+                self.probabilities, jnp.pad(distribution, (1, 1))
+            )
             return propagated[1:-1]
-        return advance(self.probabilities, distribution)
+        return self.backend.advance(self.probabilities, distribution)
 
     def as_lineax(self, *, segregating: bool = False) -> lx.FunctionLinearOperator:
         r"""Expose the expectation operation as a Lineax operator.

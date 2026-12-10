@@ -139,7 +139,7 @@ def test_element_and_root_crossings():
         i = round(point * m)
 
         def f(q, i=i):
-            return geom._grouped_expect(grid.at[i].set(q), grid)[i]
+            return geom.expect(grid.at[i].set(q), grid)[i]
 
         offsets = point + jnp.array([-1e-10, 0, 1e-10])
         value, slope = jax.jit(jax.vmap(jax.value_and_grad(f)))(offsets)

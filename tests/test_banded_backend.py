@@ -123,6 +123,27 @@ def test_history_selection_and_mutation_derivatives_across_size_change():
         np.testing.assert_allclose(actual, expected, atol=1e-9, rtol=0)
 
 
+@pytest.mark.parametrize("action", ["expect", "advance"])
+def test_nonlocal_banded_transitions_match_fft(action):
+    """Bound maps and explicit probabilities share the one-generation fallback."""
+    backend = drifft.Banded(8, max_shift_sd=0)
+    mapping = drifft.FrequencyMap(lambda p: 1 - p)
+    bound = drifft.Transition(backend, mapping)
+    explicit = drifft.Transition(backend, probabilities=bound.probabilities)
+    rectangular = drifft.Transition(backend, mapping, source_pop_size=5)
+
+    for query in (bound, explicit, rectangular):
+        reference = drifft.Transition(drifft.FFT(8), probabilities=query.probabilities)
+        size = query.dest_size() if action == "expect" else query.source_size()
+        vector = jnp.linspace(-0.5, 1, size)
+        np.testing.assert_allclose(
+            getattr(query, action)(vector),
+            getattr(reference, action)(vector),
+            rtol=0,
+            atol=1e-12,
+        )
+
+
 def test_rectangular_queries_reuse_fft_geometry(monkeypatch):
     """Repeated direct calls reuse the FFT plan and keep query probabilities dynamic."""
     from drifft._backend import _count_windows as banded
