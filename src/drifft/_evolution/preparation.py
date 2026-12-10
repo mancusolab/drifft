@@ -15,6 +15,7 @@ preparation/reconstruction in `_demography/actions.py`, including its offsets.
 Generic backends use a one-generation [`Transition`][drifft.Transition] action.
 Jacobi uses a reduced representation: its encoding already includes one selected
 transition, so an epoch of $g>0$ generations requires only $g-1$ reduced powers.
+Banded uses the same exponent because decoding applies its final transition.
 Earlier source events enter the encoded state, while the final source event is
 an output offset. Zero- and one-generation cases therefore need separate
 preparations, not an artificial extra power. `problem.py` carries this contract;
@@ -29,9 +30,10 @@ import jax
 import jax.numpy as jnp
 import lineax as lx
 
-from .._backend import AbstractTransitionBackend, Jacobi
+from .._backend import AbstractTransitionBackend, Banded, Jacobi
 from .._frequency import AbstractFrequencyMap
 from .._operator import Transition
+from .band_lu import CompactBandedOperator
 from .parameterized import _JacobiOperator
 from .problem import EpochProblem, _identity
 
@@ -48,6 +50,9 @@ def validate_domain(backend, distribution, frequency_map):
     """Retain runtime domain checks even when no power action is scheduled."""
     if isinstance(backend, Jacobi) and backend._supports_reduced_map(frequency_map):
         distribution = backend._validate_parameters(distribution, frequency_map)
+    if isinstance(backend, Banded):
+        probabilities = Transition(backend, frequency_map).probabilities
+        distribution = backend._check_local(distribution, probabilities)
     return distribution
 
 
@@ -136,4 +141,63 @@ def _prepare_jacobi(
         source,
         augmented,
         defect_scale,
+    )
+
+
+@_prepare_epoch.register(Banded)
+def _prepare_banded(
+    backend,
+    frequency_map,
+    generations,
+    segregating,
+    source,
+    augmented,
+):
+    """Encode counts once, power the reduced forward operator, then decode."""
+    probabilities = Transition(backend, frequency_map).probabilities
+    weights, rows = backend._bind(backend._check_local(probabilities, probabilities))
+    encode_counts = partial(backend._encode, weights)
+    decode_counts = partial(backend._decode, rows)
+    groups = rows.shape[0]
+
+    def encode(mass):
+        return encode_counts(jnp.pad(mass, (1, 1)) if segregating else mass)
+
+    def decode(state):
+        mass = decode_counts(state)
+        return mass[1:-1] if segregating else mass
+
+    # A prepared problem can leave the transformation that assembled its rows.
+    # Carry the captured arrays as PyTree leaves for subsequent solves and AD.
+    input_map = eqx.filter_closure_convert(
+        encode, jax.ShapeDtypeStruct(source.shape, source.dtype)
+    )
+    output_map = eqx.filter_closure_convert(
+        decode, jax.ShapeDtypeStruct((groups,), source.dtype)
+    )
+    if generations == 1:
+        identity = lx.IdentityLinearOperator(
+            jax.ShapeDtypeStruct((groups,), source.dtype)
+        )
+        return EpochProblem(
+            identity, input_map, 0, output_map, source, False, jnp.asarray(1.0)
+        )
+
+    power_rows = rows
+    if segregating:
+        # Endpoint groups are singletons. Killing hits during assembly prevents
+        # mutation from returning absorbed mass on a later step.
+        counts = backend._counts()
+        power_rows = jnp.where((counts > 0) & (counts < backend._gene_copies), rows, 0)
+    operator = CompactBandedOperator(
+        backend._assemble(weights, power_rows),
+        source=encode(source) if augmented else None,
+    )
+    scale = (
+        1 + (generations - 1) * jnp.sum(jnp.abs(source))
+        if augmented
+        else jnp.asarray(1.0)
+    )
+    return EpochProblem(
+        operator, input_map, generations - 1, output_map, source, augmented, scale
     )

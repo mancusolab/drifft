@@ -37,6 +37,12 @@ import lineax as lx
 
 
 @singledispatch
+def _rational_operator(operator):
+    """Choose differentiable coordinates for a rational power and its adjoint."""
+    return operator
+
+
+@singledispatch
 def _numerical_operator(operator):
     """Preserve generic operator structure; specializations may assemble a cache.
 
@@ -52,6 +58,7 @@ def _operator_pushforward(operator, direction):
     return lx.TangentLinearOperator(operator, direction)
 
 
+@singledispatch
 def _contract_operator_factors(operator, template, left, right):
     """Apply DA* to fixed factors left @ right.T in active PyTree coordinates.
 

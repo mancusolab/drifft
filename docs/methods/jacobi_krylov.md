@@ -13,7 +13,7 @@ state. The projected power is small even when the working state is population-si
 
 Let $A$ be the prepared forward operator, $z$ its working-state vector, and
 $k$ the required exponent. The task is to approximate $A^k z$. The working-state
-dimension $d$ is population-sized for FFT, NUFFT, and Dense, and reduced for Jacobi.
+dimension $d$ is population-sized for FFT, NUFFT, and Dense, and reduced for Banded and Jacobi.
 A basis with at most $m$ columns defines a projected matrix $H_m=V_m^TAV_m$ and
 an approximation $V_mH_m^kV_m^Tz$. `dimension` sets the maximum basis size.
 
@@ -44,8 +44,8 @@ where $k$ is the prepared power exponent. The implementation reorthogonalizes
 twice, projects the original operator $A$, and evaluates the projected power
 by binary powering. It does not power the shifted inverse as the output model.
 
-Jacobi uses a reusable dense LU factorization for these solves. Other transition
-backends use unpreconditioned GMRES through their operator interface. Both paths
+Jacobi uses a reusable dense LU factorization for these solves. [Banded](banded.md#constant-size-holds) uses pivoted LU in band storage. Other transition
+backends use unpreconditioned GMRES through their operator interface. These paths
 approximate the same kind of power action, but their setup and inner-iteration
 costs differ.
 

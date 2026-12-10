@@ -76,6 +76,40 @@ The older [CPU report](https://github.com/mancusolab/drifft/blob/main/benchmarks
 record earlier revisions. Interpret those measurements against their recorded
 implementations rather than the current code.
 
+## Projected Banded evolution
+
+Run the full-count comparison on the original and four-point mixtures with:
+
+```bash
+uv run python benchmarks/compare_projected.py --output benchmarks/projected_banded_64k_cpu.json
+```
+
+The report records synchronized warm timings, compilation, geometry storage,
+mass defects, and L1 differences from FFT for Banded and Jacobi.
+
+For an independent comparison, `benchmarks/validate_projected.py` constructs
+a sparse full-count transition from SciPy binomial PMFs. Its retained rows
+cover ten binomial standard deviations plus 40 counts on either side of the
+mean. The largest omitted row mass at 64,000 copies was below `6e-25`.
+Selection uses drifft's underdominance convention with strength 0.05.
+
+| Full-count L1 against direct binomial propagation | One generation | 100 generations |
+|---|---:|---:|
+| Neutral, original rare/common/uniform mixture | 6.25e-11 | 1.75e-13 |
+| Neutral, four-point research fixture | 6.57e-11 | 8.15e-13 |
+| Selected, original mixture | 4.66e-11 | 2.42e-13 |
+| Selected, four-point research fixture | 6.87e-11 | 8.58e-13 |
+
+The largest one-step L1 among 73 sampled starting counts was `1.81e-10`.
+All cases used 128 exact counts per end, 32 nodes per element, and width 8
+on the fixed angular mesh. The research fixture assigns equal mass to counts
+37, 10,528, 32,013, and 63,893. The original mixture assigns 40% to a singleton,
+40% to count 21,333, and 20% uniformly over the count grid.
+
+```bash
+uv run python benchmarks/validate_projected.py --output benchmarks/projected_direct_64k_cpu.json
+```
+
 ## FFT numerical validation
 
 `drifft.FFT` uses separate convolution and interpolation grids in production.
@@ -103,9 +137,28 @@ in a separate checkout.
 
 ## Schiffels–Durbin likelihood calculation
 
-These recorded measurements accompany the [sample-likelihood example](examples/schiffels_durbin.md).
-The benchmark initialized the derived allele as absent. The example now starts
-at ancestral equilibrium, so the timings below exclude the equilibrium solve.
+The [sample-likelihood example](examples/schiffels_durbin.md) starts at
+ancestral equilibrium and ends 252 generations ago. On an arm64 macOS CPU
+with JAX 0.12.0.1 and float64, Banded with Sequential had the shortest measured
+runtime. All configurations used FFT at interval boundaries.
+
+| Hold method | First full run | Warm propagation | Warm full run |
+| --- | ---: | ---: | ---: |
+| Banded + Sequential | 121.9 s | 25.0 s | 48.3 s |
+| Banded + rational Krylov on the two longest holds, Sequential elsewhere | 134.1 s | 25.4 s | 49.2 s |
+| Banded + rational Krylov (192 vectors, band LU) | 190.1 s | 59.7 s | 80.6 s |
+| Jacobi + rational Krylov (128 vectors) | 278.2 s | 36.6 s | 155.6 s |
+
+The first run includes geometry setup and compilation. The warm run reuses
+both and recomputes equilibrium, propagation, and sampling. Plotting is
+excluded. Each configuration had one warm full run. Sequential was faster in
+51 of 53 individual Banded holds, and all four configurations gave
+$P(K=5)=4.14902\times10^{-5}$ to the displayed precision.
+
+### Earlier benchmark with an initially absent allele
+
+The following Jacobi measurements used a different initial distribution and
+excluded the ancestral equilibrium solve.
 
 For the default history, all 53 interval checks passed with 128 Krylov vectors.
 Total probability mass differed from one by $4.3\times10^{-12}$, and every

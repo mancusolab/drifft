@@ -37,6 +37,7 @@ nav = [
         { "Algorithms" = [
             { "FFT" = "methods/fft.md" },
             { "NUFFT" = "methods/nufft.md" },
+            { "Banded" = "methods/banded.md" },
             { "Jacobi" = "methods/jacobi.md" },
             { "Krylov methods" = "methods/jacobi_krylov.md" },
             { "Sampling" = "methods/hypergeometric.md" },

@@ -82,13 +82,17 @@ report a solve residual. Neither includes backend error. The
 [Krylov chapter](../methods/jacobi_krylov.md#accuracy-and-controls) defines its
 acceptance criterion.
 
-All built-in backends accept `atol`: a requested one-step maximum row L1 error.
+FFT, NUFFT, Jacobi, and Dense accept `atol`: a requested one-step maximum row L1 error.
 For bounded observables, multiply this target by the input infinity norm; for
 forward mass, multiply it by the input L1 norm. This is not a relative error
 promise for rare events. Inspect `backend.error_report.components`: a `bound`
 of `None` means that contribution is not certified. A `budget` is only an
 allocation. In particular, transform and roundoff allowances do not establish
 a total floating-point error bound.
+
+Banded exposes a binomial tail tolerance, Chebyshev element width, and node
+count. Assess full-count interpolation error for the target observable and
+interval by changing the width and node count.
 
 NUFFT, Jacobi, and FFT accept `grad_atol` with an explicit `angular_sensitivity` bound
 on $|\partial_s q|/\sqrt{q(1-q)}$ over the parameter domain. The coordinate $s$

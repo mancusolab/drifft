@@ -1,0 +1,166 @@
+"""Geometry, preparation, and demographic integration checks for public Banded."""
+
+import math
+
+import equinox as eqx
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from scipy.stats import binom
+
+import drifft
+
+jax.config.update("jax_enable_x64", True)
+
+
+def test_prepared_problem_reuse_across_jit_boundary():
+    """Reuse traced preparation for different inputs outside the assembling transform."""
+    backend = drifft.Banded(8, corner_size=2)
+    method = drifft.Sequential()
+    prepare = eqx.filter_jit(
+        lambda mutation: drifft.prepare_epoch(
+            method,
+            backend,
+            frequency_map=drifft.Mutation(mutation, 0.01),
+            generations=4,
+        )
+    )
+    problem = prepare(jnp.array(0.02))
+    q = drifft.Mutation(0.02, 0.01).apply(jnp.arange(17) / 16)
+    matrix = binom.pmf(np.arange(17), 16, np.asarray(q)[:, None])
+    for index in (1, 8):
+        seed = jnp.eye(17)[index]
+        result = problem.result(method.solve(problem, problem.encode(seed)))
+        np.testing.assert_allclose(
+            result.distribution,
+            np.linalg.matrix_power(matrix, 4)[index],
+            atol=1e-12,
+            rtol=0,
+        )
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"pop_size": 0},
+        {"corner_size": 0},
+        {"resolution": float("inf")},
+        {"resolution": 0},
+        {"tail_tol": 0},
+        {"tail_tol": 1},
+    ],
+)
+def test_invalid_geometry(options):
+    """Reject unsupported static configurations before allocating sampling windows."""
+    with pytest.raises(ValueError):
+        drifft.Banded(**({"pop_size": 1} | options))
+
+
+def test_overlapping_corners_and_endpoint_derivatives():
+    """A two-copy population remains exact at both endpoints under directional mutation."""
+    backend = drifft.Banded(1, corner_size=128)
+    np.testing.assert_array_equal(backend.nodes, [0, 0.5, 1])
+    values = jnp.array([0.2, -0.7, 0.4])
+
+    def expectation(rate):
+        return drifft.Transition(backend, drifft.Mutation(rate, rate)).expect(values)
+
+    derivative = jax.jit(jax.jacfwd(expectation))(0.0)
+    np.testing.assert_allclose(
+        derivative,
+        [2 * (values[1] - values[0]), 0, 2 * (values[1] - values[2])],
+        atol=1e-13,
+        rtol=0,
+    )
+
+
+def test_history_selection_and_mutation_derivatives_across_size_change():
+    """Differentiate an affine grouped hold followed by rectangular FFT sampling."""
+    geometry = drifft.Demography([7, 5], [4]).prepare(
+        backend_factory=lambda n: drifft.Banded(n, resolution=1.5, corner_size=2)
+    )
+    terminal = jnp.cos(jnp.arange(9))
+    initial = jnp.arange(13) / 13
+
+    def objectives(parameters, direction):
+        selection, mutation = parameters
+        mapping = drifft.Composition(
+            drifft.AdditiveSelection(selection), drifft.Mutation(mutation, 0.01)
+        )
+        model = drifft.DemographicTransition(geometry, mapping)
+        if direction == "backward":
+            result = model.expect(
+                terminal, segregating=True, singleton_mutation_rate=0.003
+            )
+            return initial @ result.values + result.offset
+        if direction == "forward":
+            return (
+                model.advance(
+                    initial, segregating=True, singleton_mutation_rate=0.003
+                ).distribution
+                @ terminal
+            )
+        q = mapping.apply(jnp.arange(15) / 14)
+
+        def interior(copies, probabilities):
+            k = jnp.arange(1, copies)
+            coeff = jnp.asarray([math.comb(copies, i) for i in range(1, copies)])
+            p = probabilities[:, None]
+            return coeff * p**k * (1 - p) ** (copies - k)
+
+        hold = interior(14, q[1:-1])
+        mass = initial
+        for _ in range(3):
+            mass = (mass @ hold).at[0].add(14 * 0.003)
+        return (mass @ interior(10, q[1:-1])).at[0].add(10 * 0.003) @ terminal
+
+    theta = jnp.array([0.025, 0.01])
+    expected = jax.grad(objectives)(theta, "reference")
+    gradient = jax.jit(jax.grad(objectives), static_argnums=1)
+    for direction in ("forward", "backward"):
+        actual = gradient(theta, direction)
+        np.testing.assert_allclose(actual, expected, atol=1e-9, rtol=0)
+
+
+@pytest.mark.parametrize("action", ["expect", "advance"])
+def test_nonlocal_banded_transitions_match_fft(action):
+    """Bound maps and explicit probabilities share the one-generation fallback."""
+    backend = drifft.Banded(8, max_shift_sd=0)
+    mapping = drifft.FrequencyMap(lambda p: 1 - p)
+    bound = drifft.Transition(backend, mapping)
+    explicit = drifft.Transition(backend, probabilities=bound.probabilities)
+    rectangular = drifft.Transition(backend, mapping, source_pop_size=5)
+
+    for query in (bound, explicit, rectangular):
+        reference = drifft.Transition(drifft.FFT(8), probabilities=query.probabilities)
+        size = query.dest_size() if action == "expect" else query.source_size()
+        vector = jnp.linspace(-0.5, 1, size)
+        np.testing.assert_allclose(
+            getattr(query, action)(vector),
+            getattr(reference, action)(vector),
+            rtol=0,
+            atol=1e-12,
+        )
+
+
+def test_rectangular_queries_reuse_fft_geometry(monkeypatch):
+    """Repeated direct calls reuse the FFT plan and keep query probabilities dynamic."""
+    from drifft._backend import _count_windows as banded
+
+    backend = drifft.Banded(11)
+    constructor = drifft.FFT
+    plans = []
+
+    def record_plan(pop_size):
+        plans.append(pop_size)
+        return constructor(pop_size)
+
+    monkeypatch.setattr(banded, "FFT", record_plan)
+    values = jnp.arange(23, dtype=jnp.float64)
+    for probabilities in ([0.25, 0.5, 0.75], [0.1, 0.3, 0.6]):
+        output = backend.expect(probabilities, values)
+        np.testing.assert_allclose(
+            output, 22 * np.asarray(probabilities), rtol=0, atol=1e-12
+        )
+    assert len(plans) <= 1

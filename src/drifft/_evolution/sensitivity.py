@@ -40,7 +40,7 @@ import lineax as lx
 
 from .problem import _epoch_result, _relative_l1_budget, _working_problem
 from .projection import (
-    _dense_shifted_solve,
+    _direct_shifted_solve,
     _matrix_power_matvec,
     _norm_scale,
     _rational_shift,
@@ -121,19 +121,6 @@ def _frechet_power(
         # upper block. This computes the mathematical directional derivative
         # without differentiating how Arnoldi chose its basis.
         block = lx.MatrixLinearOperator(jnp.block([[a, e], [jnp.zeros_like(a), a]]))
-        if not polynomial:
-            shift = _rational_shift(steps)
-            solve = _dense_shifted_solve(a, steps)
-
-            def shifted_solve(rhs):
-                # Both diagonal blocks share the same shifted A. Solve the
-                # lower block first, then reuse its factorization for the upper.
-                lower = solve(rhs[size:])
-                upper = solve(rhs[:size] + shift * perturbation.mv(lower.value))
-                return lower._replace(
-                    value=jnp.concatenate((upper.value, lower.value)),
-                    success=lower.success & upper.success,
-                )
     else:
 
         def action(state):
@@ -145,6 +132,20 @@ def _frechet_power(
         block = lx.FunctionLinearOperator(
             action, jax.ShapeDtypeStruct((2 * size,), initial.dtype)
         )
+    solve = None if polynomial else _direct_shifted_solve(operator, steps)
+    if solve is not None:
+        shift = _rational_shift(steps)
+
+        def shifted_solve(rhs):
+            # Both diagonal blocks share the same shifted A. Solve the
+            # lower block first, then reuse its factorization for the upper.
+            lower = solve(rhs[size:])
+            upper = solve(rhs[:size] + shift * perturbation.mv(lower.value))
+            return lower._replace(
+                value=jnp.concatenate((upper.value, lower.value)),
+                success=lower.success & upper.success,
+            )
+
     seed = jnp.concatenate((tangent_initial, initial))
     projection = _sensitivity_projection(
         block,

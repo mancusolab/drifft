@@ -9,7 +9,8 @@ import pytest
 from scipy.stats import binom
 
 from drifft import Transition, Underdominance
-from drifft._backend.fft import FFT, _binomial_weights
+from drifft._backend._binomial import _binomial_weights
+from drifft._backend.fft import FFT
 
 jax.config.update("jax_enable_x64", True)
 

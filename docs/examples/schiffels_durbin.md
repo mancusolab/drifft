@@ -46,8 +46,14 @@ log inputs alone do not certify gradient accuracy.
 
 ## Calculation
 
-The ancestral solve uses restarted GMRES with a 400-vector basis. The forward
-calculation uses Jacobi and RationalKrylov within intervals and FFT at size changes. A prepared [HypergeometricSampling](../api/sampling.md) operator
+Banded with Sequential was the fastest configuration measured for this history
+on CPU. The full likelihood calculation took **121.9 s on the first run** and
+**48.3 s warm**, including ancestral equilibrium, propagation, and sampling.
+[Compare methods and timings](../benchmarks.md#schiffelsdurbin-likelihood-calculation).
+
+The ancestral solve uses restarted GMRES with a 400-vector basis. Sequential
+advances each constant-size hold in the reduced Banded coordinates, and FFT
+handles the final generation of each interval. A prepared [HypergeometricSampling](../api/sampling.md) operator
 then projects the final population distribution to 100 sampled gene copies.
 The complete code, including plotting, is shown below
 and available as a [Python script](schiffels_durbin.py).
@@ -65,9 +71,6 @@ uv run --with matplotlib python docs/examples/schiffels_durbin.py
 
 To run a standalone copy, save the code as `schiffels_durbin.py` beside a
 `data/` directory containing the [demographic table](data/schiffels_durbin.tsv).
-An earlier run starting from an absent allele and using SciPy sampling used
-about 5.1 GB of memory; see the
-[measurement details](../benchmarks.md#schiffelsdurbin-likelihood-calculation).
 
 ```python
 """Compute and plot sample likelihoods for the bundled demographic history."""
@@ -108,13 +111,13 @@ frequency_map = drifft.Composition(
     drifft.Mutation(forward_rate=1e-8, backward_rate=1e-8),
     drifft.AdditiveSelection(s=2e-4),
 )
-# Use reduced Jacobi geometry for holds and FFT for changes between count grids.
+# Use projected Banded geometry for holds and FFT at interval boundaries.
 geometry = history.prepare(
-    backend_factory=drifft.Jacobi,
+    backend_factory=drifft.Banded,
     boundary_backend_factory=drifft.FFT,
 )
-# Approximate long holds with a Krylov basis capped at 128 vectors.
-method = drifft.RationalKrylov(dimension=128, rtol=1e-10, atol=1e-13)
+# Advance one generation at a time in the reduced Banded coordinates.
+method = drifft.Sequential()
 model = drifft.DemographicTransition(
     geometry,
     method=method,
@@ -192,11 +195,21 @@ separate treatment of linkage and ascertainment.
 
 ## Differentiate the sample likelihood
 
-Reuse demographic and sampling geometry. Compute the ancestral equilibrium
-inside the objective so it varies with the fitted mutation and selection parameters.
+Pass `geometry` and `sampling` explicitly to the outermost JIT. They contain
+large precomputed arrays. Capturing them from the surrounding scope can embed
+those arrays as constants in the compiled program and increase compilation time.
+With `eqx.filter_jit`, their array leaves are runtime inputs, while settings
+such as the integration method stay static. Passing the observed
+count as an integer array also lets different counts reuse the compiled function.
+
+Compute ancestral equilibrium inside the likelihood so it varies with the
+fitted mutation and selection parameters.
 
 ```python
-def log_likelihood(log_parameters):
+import equinox as eqx
+
+
+def log_likelihood(log_parameters, geometry, method, sampling, observed_count):
     s, u, v = jnp.exp(log_parameters)
     # Preserve the mutation-then-selection order used in the forward calculation.
     process = drifft.Composition(
@@ -213,15 +226,22 @@ def log_likelihood(log_parameters):
     return jnp.log(probabilities[observed_count])
 
 
-# Each JVP differentiates the full calculation along one log parameter.
-@jax.jit
-def directional_derivative(log_parameters, direction):
-    return jax.jvp(log_likelihood, (log_parameters,), (direction,))
+@eqx.filter_jit
+def directional_derivative(
+    log_parameters, direction, geometry, method, sampling, observed_count
+):
+    # Differentiate only the fitted parameters. Geometry is already a JIT input.
+    def objective(parameters):
+        return log_likelihood(parameters, geometry, method, sampling, observed_count)
+
+    return jax.jvp(objective, (log_parameters,), (direction,))
 
 
 log_parameters = jnp.log(jnp.array([2e-4, 1e-8, 1e-8]))
+count = jnp.asarray(observed_count)
 gradient = jnp.stack([
-    directional_derivative(log_parameters, direction)[1] for direction in jnp.eye(3)
+    directional_derivative(log_parameters, direction, geometry, method, sampling, count)[1]
+    for direction in jnp.eye(3)
 ])
 ```
 
@@ -235,8 +255,8 @@ For dependent sites, that sum is a composite log likelihood.
 
 ## Numerical checks
 
-Validate the sample probabilities under larger Krylov dimensions and tighter
-backend settings using the [accuracy guide](../guide/numerics.md). Tighten
+Check the sample probabilities with finer Banded elements (smaller `resolution`)
+and tighter binomial tails (smaller `tail_tol`) using the [accuracy guide](../guide/numerics.md). Tighten
 sampling `accuracy` separately; its row-error budget does not bound relative
 errors in rare sample bins or conditional likelihoods. See the
 [sampling method](../methods/hypergeometric.md) for the approximation contract.

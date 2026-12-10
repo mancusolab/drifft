@@ -47,6 +47,10 @@ reference. **[FFT](fft.md)** exploits local convolution structure, while
 **[NUFFT](nufft.md)** approximates binomial expectations by a Chebyshev polynomial.
 Both optimized methods act on population-sized vectors.
 
+**[Banded](banded.md)** interpolates nearby binomial rows at Chebyshev nodes.
+Local count windows give a banded operator for constant-size holds in node
+coordinates.
+
 **[Jacobi](jacobi.md)** expresses expectations in a polynomial basis with
 separate endpoint terms. Its factorization $\widetilde P=DE$ also supplies the
 small operator $H_{\mathrm J}=ED$ for evolution in coefficient coordinates.
@@ -66,8 +70,8 @@ the backend that represents one generation.
 [`Sequential`](../api/methods.md#drifft.Sequential) applies the represented transition once per generation.
 [Polynomial and rational Krylov methods](jacobi_krylov.md) instead approximate
 a power action in a smaller, input-dependent subspace. The **working state**
-contains Jacobi coefficients for supported reduced holds and population mass
-for ordinary transitions. Source mass may append an auxiliary coordinate to this vector. The
+contains node-coordinate mass for Banded holds, coefficients for supported
+Jacobi holds, and population mass for ordinary transitions. Source mass may append an auxiliary coordinate to this vector. The
 [Jacobi chapter](jacobi.md#problem-and-representation) derives the reduced
 operator and its relation to the physical interval.
 

@@ -1,0 +1,440 @@
+{
+  "device": "cpu:0",
+  "platform": "macOS-26.4.1-arm64-arm-64bit",
+  "jax": "0.12.0.1",
+  "copies": 64000,
+  "results": [
+    {
+      "backend": "FFT",
+      "selection": 0.0,
+      "generations": 1,
+      "mixture": "original",
+      "geometry_seconds": 1.4253743747249246,
+      "geometry_bytes": 34319116,
+      "l1_to_fft": 0.0,
+      "mass_defect": -3.3306690738754696e-16,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.600617750082165,
+      "warm_median_seconds": 0.015445833094418049,
+      "warm_seconds": [
+        0.015445833094418049,
+        0.015160999726504087,
+        0.01808783272281289
+      ]
+    },
+    {
+      "backend": "FFT",
+      "selection": 0.0,
+      "generations": 1,
+      "mixture": "note",
+      "geometry_seconds": 1.4253743747249246,
+      "geometry_bytes": 34319116,
+      "l1_to_fft": 0.0,
+      "mass_defect": -5.10702591327572e-15,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.3787201251834631,
+      "warm_median_seconds": 0.0166511251591146,
+      "warm_seconds": [
+        0.019913749769330025,
+        0.015659708064049482,
+        0.0166511251591146
+      ]
+    },
+    {
+      "backend": "FFT",
+      "selection": 0.0,
+      "generations": 100,
+      "mixture": "original",
+      "geometry_seconds": 1.4253743747249246,
+      "geometry_bytes": 34319116,
+      "l1_to_fft": 0.0,
+      "mass_defect": -2.1826984664130578e-13,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.4373350837267935,
+      "warm_median_seconds": 0.9629613747820258,
+      "warm_seconds": [
+        0.9732067086733878,
+        0.9629613747820258,
+        0.9425509171560407
+      ]
+    },
+    {
+      "backend": "FFT",
+      "selection": 0.0,
+      "generations": 100,
+      "mixture": "note",
+      "geometry_seconds": 1.4253743747249246,
+      "geometry_bytes": 34319116,
+      "l1_to_fft": 0.0,
+      "mass_defect": -3.624878175401136e-13,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.4290839587338269,
+      "warm_median_seconds": 0.9217117503285408,
+      "warm_seconds": [
+        1.0315072922967374,
+        0.9217117503285408,
+        0.9158932501450181
+      ]
+    },
+    {
+      "backend": "Jacobi",
+      "selection": 0.0,
+      "generations": 1,
+      "mixture": "original",
+      "geometry_seconds": 1.4911439171992242,
+      "geometry_bytes": 47008564,
+      "l1_to_fft": 1.4803393807995925e-10,
+      "mass_defect": -2.220446049250313e-16,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.17001654207706451,
+      "warm_median_seconds": 0.17517025023698807,
+      "warm_seconds": [
+        0.17531604086980224,
+        0.17517025023698807,
+        0.17497083311900496
+      ]
+    },
+    {
+      "backend": "Jacobi",
+      "selection": 0.0,
+      "generations": 1,
+      "mixture": "note",
+      "geometry_seconds": 1.4911439171992242,
+      "geometry_bytes": 47008564,
+      "l1_to_fft": 8.575248014389198e-11,
+      "mass_defect": -1.1102230246251565e-16,
+      "negative_mass": 8.918307725589022e-12,
+      "compile_seconds": 0.12807887513190508,
+      "warm_median_seconds": 0.18473366601392627,
+      "warm_seconds": [
+        0.18473366601392627,
+        0.18039629189297557,
+        0.21033083368092775
+      ]
+    },
+    {
+      "backend": "Jacobi",
+      "selection": 0.0,
+      "generations": 100,
+      "mixture": "original",
+      "geometry_seconds": 1.4911439171992242,
+      "geometry_bytes": 47008564,
+      "l1_to_fft": 2.5109922610229825e-11,
+      "mass_defect": -3.3306690738754696e-16,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.2964209159836173,
+      "warm_median_seconds": 0.3984639160335064,
+      "warm_seconds": [
+        0.3984639160335064,
+        0.3996509579010308,
+        0.39166483422741294
+      ]
+    },
+    {
+      "backend": "Jacobi",
+      "selection": 0.0,
+      "generations": 100,
+      "mixture": "note",
+      "geometry_seconds": 1.4911439171992242,
+      "geometry_bytes": 47008564,
+      "l1_to_fft": 4.351951826584335e-11,
+      "mass_defect": -1.1102230246251565e-16,
+      "negative_mass": 6.561278289374652e-15,
+      "compile_seconds": 0.2772538331337273,
+      "warm_median_seconds": 0.45131354173645377,
+      "warm_seconds": [
+        0.45131354173645377,
+        0.4056000830605626,
+        0.4681884995661676
+      ]
+    },
+    {
+      "backend": "Banded",
+      "selection": 0.0,
+      "generations": 1,
+      "mixture": "original",
+      "geometry_seconds": 0.5563535001128912,
+      "geometry_bytes": 52991764,
+      "l1_to_fft": 6.246645948256507e-11,
+      "mass_defect": -7.66053886991358e-15,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.22218716563656926,
+      "warm_median_seconds": 0.013703749980777502,
+      "warm_seconds": [
+        0.013703749980777502,
+        0.01357858395203948,
+        0.013830291107296944
+      ]
+    },
+    {
+      "backend": "Banded",
+      "selection": 0.0,
+      "generations": 1,
+      "mixture": "note",
+      "geometry_seconds": 0.5563535001128912,
+      "geometry_bytes": 52991764,
+      "l1_to_fft": 6.558455651991812e-11,
+      "mass_defect": 9.992007221626409e-15,
+      "negative_mass": 1.5197141236875363e-15,
+      "compile_seconds": 0.1285937917418778,
+      "warm_median_seconds": 0.014650624711066484,
+      "warm_seconds": [
+        0.014688209164887667,
+        0.014650624711066484,
+        0.013377500232309103
+      ]
+    },
+    {
+      "backend": "Banded",
+      "selection": 0.0,
+      "generations": 100,
+      "mixture": "original",
+      "geometry_seconds": 0.5563535001128912,
+      "geometry_bytes": 52991764,
+      "l1_to_fft": 2.3957933000415764e-13,
+      "mass_defect": -6.250555628639631e-14,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.4654350420460105,
+      "warm_median_seconds": 0.0957811251282692,
+      "warm_seconds": [
+        0.09866483276709914,
+        0.09544758265838027,
+        0.0957811251282692
+      ]
+    },
+    {
+      "backend": "Banded",
+      "selection": 0.0,
+      "generations": 100,
+      "mixture": "note",
+      "geometry_seconds": 0.5563535001128912,
+      "geometry_bytes": 52991764,
+      "l1_to_fft": 8.286212001177873e-13,
+      "mass_defect": 2.637889906509372e-13,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.42922233417630196,
+      "warm_median_seconds": 0.09516537515446544,
+      "warm_seconds": [
+        0.09516537515446544,
+        0.0955357919447124,
+        0.09326633298769593
+      ]
+    },
+    {
+      "backend": "FFT",
+      "selection": 0.05,
+      "generations": 1,
+      "mixture": "original",
+      "geometry_seconds": 1.507827333174646,
+      "geometry_bytes": 34319116,
+      "l1_to_fft": 0.0,
+      "mass_defect": -9.992007221626409e-16,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.7479930841363966,
+      "warm_median_seconds": 0.022603082936257124,
+      "warm_seconds": [
+        0.02495816582813859,
+        0.022603082936257124,
+        0.021717750001698732
+      ]
+    },
+    {
+      "backend": "FFT",
+      "selection": 0.05,
+      "generations": 1,
+      "mixture": "note",
+      "geometry_seconds": 1.507827333174646,
+      "geometry_bytes": 34319116,
+      "l1_to_fft": 0.0,
+      "mass_defect": 3.552713678800501e-15,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.5173022919334471,
+      "warm_median_seconds": 0.02074466599151492,
+      "warm_seconds": [
+        0.018976583145558834,
+        0.02074466599151492,
+        0.0233197920024395
+      ]
+    },
+    {
+      "backend": "FFT",
+      "selection": 0.05,
+      "generations": 100,
+      "mixture": "original",
+      "geometry_seconds": 1.507827333174646,
+      "geometry_bytes": 34319116,
+      "l1_to_fft": 0.0,
+      "mass_defect": -1.2001510896197942e-13,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.5862246248871088,
+      "warm_median_seconds": 1.2526016249321401,
+      "warm_seconds": [
+        1.2526016249321401,
+        1.3309180000796914,
+        1.2487548748031259
+      ]
+    },
+    {
+      "backend": "FFT",
+      "selection": 0.05,
+      "generations": 100,
+      "mixture": "note",
+      "geometry_seconds": 1.507827333174646,
+      "geometry_bytes": 34319116,
+      "l1_to_fft": 0.0,
+      "mass_defect": 1.7319479184152442e-14,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.5409499169327319,
+      "warm_median_seconds": 1.4314440418966115,
+      "warm_seconds": [
+        1.8508903342299163,
+        1.4314440418966115,
+        1.399504499975592
+      ]
+    },
+    {
+      "backend": "Jacobi",
+      "selection": 0.05,
+      "generations": 1,
+      "mixture": "original",
+      "geometry_seconds": 1.6502099172212183,
+      "geometry_bytes": 47008564,
+      "l1_to_fft": 8.756788664879546e-11,
+      "mass_defect": -4.440892098500626e-16,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.2090437081642449,
+      "warm_median_seconds": 0.20929858274757862,
+      "warm_seconds": [
+        0.21041525015607476,
+        0.20778991701081395,
+        0.20929858274757862
+      ]
+    },
+    {
+      "backend": "Jacobi",
+      "selection": 0.05,
+      "generations": 1,
+      "mixture": "note",
+      "geometry_seconds": 1.6502099172212183,
+      "geometry_bytes": 47008564,
+      "l1_to_fft": 1.2122503128146145e-10,
+      "mass_defect": 0.0,
+      "negative_mass": 3.035070398820062e-11,
+      "compile_seconds": 0.1872908747754991,
+      "warm_median_seconds": 0.2030682503245771,
+      "warm_seconds": [
+        0.21021029213443398,
+        0.20295883296057582,
+        0.2030682503245771
+      ]
+    },
+    {
+      "backend": "Jacobi",
+      "selection": 0.05,
+      "generations": 100,
+      "mixture": "original",
+      "geometry_seconds": 1.6502099172212183,
+      "geometry_bytes": 47008564,
+      "l1_to_fft": 3.325635873760396e-11,
+      "mass_defect": -2.220446049250313e-16,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.4868958340957761,
+      "warm_median_seconds": 0.456926042214036,
+      "warm_seconds": [
+        0.48736295802518725,
+        0.456926042214036,
+        0.45677700033411384
+      ]
+    },
+    {
+      "backend": "Jacobi",
+      "selection": 0.05,
+      "generations": 100,
+      "mixture": "note",
+      "geometry_seconds": 1.6502099172212183,
+      "geometry_bytes": 47008564,
+      "l1_to_fft": 2.5150729108884242e-11,
+      "mass_defect": 2.220446049250313e-16,
+      "negative_mass": 4.9426074098447024e-17,
+      "compile_seconds": 0.3533552079461515,
+      "warm_median_seconds": 0.43934608390554786,
+      "warm_seconds": [
+        0.437667999882251,
+        0.47547829197719693,
+        0.43934608390554786
+      ]
+    },
+    {
+      "backend": "Banded",
+      "selection": 0.05,
+      "generations": 1,
+      "mixture": "original",
+      "geometry_seconds": 0.5614134161733091,
+      "geometry_bytes": 52991764,
+      "l1_to_fft": 4.6588436809823306e-11,
+      "mass_defect": 8.881784197001252e-16,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.20727204205468297,
+      "warm_median_seconds": 0.01599854091182351,
+      "warm_seconds": [
+        0.01798870787024498,
+        0.015981874894350767,
+        0.01599854091182351
+      ]
+    },
+    {
+      "backend": "Banded",
+      "selection": 0.05,
+      "generations": 1,
+      "mixture": "note",
+      "geometry_seconds": 0.5614134161733091,
+      "geometry_bytes": 52991764,
+      "l1_to_fft": 6.865648787320398e-11,
+      "mass_defect": 1.84297022087776e-14,
+      "negative_mass": 1.3154915383062943e-14,
+      "compile_seconds": 0.1543920417316258,
+      "warm_median_seconds": 0.016069000121206045,
+      "warm_seconds": [
+        0.015894874930381775,
+        0.016825458966195583,
+        0.016069000121206045
+      ]
+    },
+    {
+      "backend": "Banded",
+      "selection": 0.05,
+      "generations": 100,
+      "mixture": "original",
+      "geometry_seconds": 0.5614134161733091,
+      "geometry_bytes": 52991764,
+      "l1_to_fft": 2.435543472583444e-13,
+      "mass_defect": -5.0737192225369654e-14,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.5501634157262743,
+      "warm_median_seconds": 0.10432741697877645,
+      "warm_seconds": [
+        0.10628924984484911,
+        0.10432741697877645,
+        0.10353662492707372
+      ]
+    },
+    {
+      "backend": "Banded",
+      "selection": 0.05,
+      "generations": 100,
+      "mixture": "note",
+      "geometry_seconds": 0.5614134161733091,
+      "geometry_bytes": 52991764,
+      "l1_to_fft": 4.461672818907812e-13,
+      "mass_defect": 1.829647544582258e-13,
+      "negative_mass": -0.0,
+      "compile_seconds": 0.4707820420153439,
+      "warm_median_seconds": 0.10623483266681433,
+      "warm_seconds": [
+        0.10244645923376083,
+        0.10623483266681433,
+        0.10681120818480849
+      ]
+    }
+  ]
+}
